@@ -1,0 +1,35 @@
+sic-escrow-claude-code demo — re-run transcript, 2026-12-21 (SDK path, local Anvil)
+====================================================================================
+Command: node scripts/demo.mjs   (cwd = repo root; anvil on 127.0.0.1:18545)
+Result:  PASSED — full cycle post -> claim -> submit -> accept, settlement verified.
+
+[sic-demo 01] RPC preflight: http://127.0.0.1:18545
+           connected, chainId 0x7a69 (anvil)
+[sic-demo 02] escrow already deployed at 0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512
+           poster USDC balance 9896000000 base units, worker 103480000
+           agent "poster" MCP via SDK at D:\Projects\ClaudeCode\PassiveIncome\work\sic-escrow\sdk
+           agent "worker" MCP via SDK at D:\Projects\ClaudeCode\PassiveIncome\work\sic-escrow\sdk
+           both MCP agents handshook (initialize -> notifications/initialized)
+[sic-demo 03] poster: sic_config
+           config: {"chainId":31337,"usdc":"0x5FbDB2315678afecb367f032d93F642f64180aa3","escrow":"0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512","feeRecipient":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","arbiter":"0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC","feeBps":50,"maxFeeBps":99,"reviewWindow":"259200","newTasksPaused":false,"nextTaskId":"6","totalEscrowed":"0","version":"SICEscrow-0.3.0"}
+[sic-demo 04] poster: sic_quote 1 USDC
+           quote: {"amount":"1000000","amountUsdc":"1.000000","symbol":"USDC","feeBps":50,"fee":"5000","feeUsdc":"0.005000","workerNet":"995000","workerNetUsdc":"0.995000","withinSpendLimit":true,"withinTaskCap":true}
+[sic-demo 05] poster: sic_post_task 1 USDC, 3600s deadline
+           posted: {"dryRun":false,"wouldCall":"postTask","call":"postTask","spec":"sic-escrow-claude-code demo: write back any short text as the result. Poster and worker are two Claude Code MCP sessions.","worker":null,"amount":"1000000","amountUsdc":"1.000000","deadlineUnixSeconds":"1797799445","fee":"5000","feeUsdc":"0.005000","workerNet":"995000","workerNetUsdc":"0.995000","needsApproval":true}
+[sic-demo 06] worker: sic_list_tasks (sees the new open task)
+           board: [... tasks 1-5 prior runs ..., new id 6 visible]
+[sic-demo 07] worker: sic_claim task 6
+           claimed: {"dryRun":false,"taskId":"6","tx":"0x11e8ca0817d788152d226f739d90e5643cbb5859d0501eb30b45333ab9f424d9","status":"Assigned","amount":"1000000"}
+[sic-demo 08] worker: sic_submit task 6
+           submitted: {"dryRun":false,"taskId":"6","result":"hello from the worker agent","tx":"0x1b66fd52f4fb27be0961fc6b17684d03c1c072653188e66caef51ea23b2df4b2","status":"Submitted","amount":"1000000"}
+[sic-demo 09] poster: sic_accept task 6
+           accepted: {"dryRun":false,"taskId":"6","tx":"0x335c740feaba71aad3c5e37d423aeb91edc9ba733f049ce92cc6b602c51cff0b","status":"Accepted","amount":"0"}
+[sic-demo 10] poster: sic_read_task 6 (final state)
+           task: {"id":"6","poster":"0x90F79bf6EB2c4f870365E785982E1f101E93b906","worker":"0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65","amount":"0","deadline":"1797799445","postedAt":"1797795849","submittedAt":"1797795851","feeBpsSnapshot":50,"status":5,"statusName":"Accepted","specHash":"0x9a0c4ad69635d0bdb71f8c44556f97667c78b9a910c8551bfc69b0367ecb67c6","resultHash":"0x7b2a1f6e5939ab11557cf0f79aa272bde7acad946fa..."}
+[sic-demo 11] settlement check (USDC balances)
+           poster paid out 1000000 base units, worker received 995000 base units
+
+[sic-demo PASSED] task 6: post -> claim -> submit -> accept, fee 5000 base units.
+[sic-demo] tx: post=0x6c68c25a5c30a3e837b6b901ead31155269feae8495ecd9ae90468130672ded2 claim=0x11e8ca0817d788152d226f739d90e5643cbb5859d0501eb30b45333ab9f424d9 submit=0x1b66fd52f4fb27be0961fc6b17684d03c1c072653188e66caef51ea23b2df4b2 accept=0x335c740feaba71aad3c5e37d423aeb91edc9ba733f049ce92cc6b602c51cff0b
+
+Prior transcripts: demo/sample-run.txt (SDK path, earlier run), demo/sample-run-npx.txt (npx path).
