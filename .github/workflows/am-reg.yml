@@ -107,11 +107,11 @@ jobs:
           console.log('S2click:'+made);
           await sleep(7000);
           await stage('S3');
-          for(const sel of ['#ap_customer_name, input[name="customerName"]','#ap_password, input[name="password"]','#ap_password_check, input[name="passwordCheck"]']){
-            const el=await pg.$(sel);
-            if(el){ await el.click(); await el.type(sel.includes('customer')?'Vera Quinn':PW,{delay:25}); await sleep(400);
-              console.log('FILLED:'+(await el.evaluate(n=>n.value)).slice(0,24)); }
-          }
+          const ins=[];
+          for(const el of await pg.$$('input[type="text"], input[type="password"]')){ if(await el.isVisible()) ins.push(el); }
+          console.log('NINS:'+ins.length);
+          const vals=['Vera Quinn',PW,PW];
+          for(let k=0;k<ins.length&&k<3;k++){ await ins[k].click(); await ins[k].type(vals[k],{delay:25}); await sleep(300); console.log('FILLED:'+(await ins[k].evaluate(n=>n.value)).slice(0,24)); }
           const sub2 = await clickByText('verify email|verify your email|验证电子邮件');
           console.log('SUB2:'+sub2);
           await sleep(3000);
