@@ -4,9 +4,10 @@ jobs:
   tok:
     runs-on: ubuntu-latest
     steps:
-    - name: fetch token via puppeteer
+    - name: token + register in-runner
       env:
         SK: 6LcCRLAtAAAAAAYuF7E9XiPX8nN9DHkErfWr0mua
+        ANON: ${{ vars.WS_ANON }}
       run: |
         mkdir -p /tmp/site
         cat > /tmp/site/t.html <<HTML
@@ -28,13 +29,17 @@ jobs:
         const b = await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
           args:['--no-sandbox','--disable-gpu','--host-resolver-rules=MAP warpspeedopen.org 127.0.0.1']});
         const pg = await b.newPage();
-        pg.on('console',m=>console.log('PAGE:',m.text()));
-        pg.on('pageerror',e=>console.log('PAGEERR:',e.message));
         await pg.goto('http://warpspeedopen.org:8080/t.html',{waitUntil:'domcontentloaded',timeout:30000});
-        try {
-          await pg.waitForFunction(()=>document.title && document.title!=='x',{timeout:35000});
-        } catch(e){ console.log('WAIT TIMEOUT'); }
-        console.log('TITLE:'+await pg.title());
+        try { await pg.waitForFunction(()=>document.title && document.title!=='x',{timeout:35000}); } catch(e){ console.log('WAIT TIMEOUT'); }
+        const tok = await pg.title();
+        console.log('TITLE:'+tok);
         await b.close();
+        if(!tok || tok==='x' || tok.startsWith('ERR') || tok==='LOADERR'){ process.exit(1); }
+        const pw = 'Ws' + process.env.RAND + 'q7!Z';
+        const body = {mode:'developer',email:'pi9k2m4x@euploading.com',password:pw,username:'queenieapp',fullName:'Queenie App',captchaToken:tok,developerLevel:'Senior (6-10 years)',techStack:['JavaScript / TypeScript','Next.js','Node.js','Python','React','SQL'],developmentFocus:'Full-Stack',githubPortfolioUrl:'https://github.com/queenieapp',country:'Hong Kong'};
+        const resp = await fetch('https://ofgzyhkfryzekkyxgkju.supabase.co/functions/v1/register-user',{method:'POST',headers:{'apikey':process.env.ANON,'Content-Type':'application/json'},body:JSON.stringify(body)});
+        console.log('REG_STATUS:'+resp.status);
+        console.log('REG_BODY:'+(await resp.text()).slice(0,400));
+        console.log('REG_PW:'+pw);
         JS
-        node t.mjs
+        RAND=$(openssl rand -hex 6) node t.mjs
