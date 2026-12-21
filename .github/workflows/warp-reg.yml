@@ -22,7 +22,9 @@ jobs:
         HTML
         (cd /tmp/site && openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 1 -nodes -subj "/CN=warpspeedopen.org" >/dev/null 2>&1
          python3 -c 'import http.server,ssl,os; os.chdir("/tmp/site"); httpd=http.server.HTTPServer(("",443),http.server.SimpleHTTPRequestHandler); ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain("cert.pem","key.pem"); httpd.socket=ctx.wrap_socket(httpd.socket,server_side=True); httpd.serve_forever()' >/dev/null 2>&1 &)
-        sleep 2
+        sleep 3
+        echo "SELFCHECK:$(curl -sk --max-time 8 -o /dev/null -w '%{http_code}' https://127.0.0.1/t.html || echo FAIL)"
+        ls -la /tmp/site/ | head -8
         mkdir -p /tmp/pp && cd /tmp/pp
         npm init -y >/dev/null 2>&1
         npm i puppeteer-core@23 >/dev/null 2>&1
