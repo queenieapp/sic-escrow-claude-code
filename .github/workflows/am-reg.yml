@@ -74,7 +74,10 @@ jobs:
           console.log('EM_FOUND:'+!!em);
           if(em){ await em.click(); await em.type(EMAIL,{delay:30}); await sleep(800);
             console.log('EM_VAL:'+(await em.evaluate(n=>n.value)).slice(0,40)); }
-          const sub = await pg.evaluate(()=>{ const el=document.querySelector('input#continue, button#continue, #continue, input[type=submit], button[type=submit]'); if(el){ el.click(); return (el.id||el.type); } return null; });
+          await em.focus();
+          await pg.keyboard.press('Enter');
+          await sleep(3000);
+          const sub = await pg.evaluate(()=>{ const f=document.querySelector('form'); if(f&&f.requestSubmit){ f.requestSubmit(); return 'reqsub'; } const el=document.querySelector('input#continue, button#continue, #continue, input[type=submit], button[type=submit]'); if(el){ el.click(); return (el.id||el.type); } return null; });
           console.log('SUB:'+sub);
           await sleep(8000);
           await stage('S2');
@@ -86,7 +89,9 @@ jobs:
             const el=await pg.$(sel);
             if(el){ await el.evaluate((n,v)=>{n.value=v;},sel.includes('customer')?'Vera Quinn':PW); await sleep(500); }
           }
-          const sub2 = await pg.evaluate(()=>{ const el=document.querySelector('input#continue, button#continue, #continue, input[type=submit], button[type=submit]'); if(el){ el.click(); return (el.id||el.type); } return null; });
+          const lastF = await pg.$('#ap_password_check, input[name="passwordCheck"]');
+          if(lastF){ await lastF.focus(); await pg.keyboard.press('Enter'); await sleep(2500); }
+          const sub2 = await pg.evaluate(()=>{ const f=document.querySelector('form'); if(f&&f.requestSubmit){ f.requestSubmit(); return 'reqsub'; } const el=document.querySelector('input#continue, button#continue, #continue, input[type=submit], button[type=submit]'); if(el){ el.click(); return (el.id||el.type); } return null; });
           console.log('SUB2:'+sub2);
           await sleep(8000);
           await stage('S4');
@@ -97,7 +102,7 @@ jobs:
           const otpField = await pg.$('input[name="otp"], input[id*="otp"], input[autocomplete="one-time-code"], input[name*="code"]');
           if(otpField){
             const code = await pollCode();
-            if(code){ await otpField.evaluate((n,v)=>{n.value=v;},code); await sleep(1500); await clickByText('verify|验证'); await sleep(9000); }
+            if(code){ await otpField.click(); await otpField.type(code,{delay:40}); await sleep(1200); await otpField.focus(); await pg.keyboard.press('Enter'); await sleep(3000); await clickByText('verify|验证'); await sleep(9000); }
           } else { console.log('NO_OTP_FIELD'); }
           await stage('S6');
           const phone = /phone|手机|mobile/i.test(await bodySnip()) ;
