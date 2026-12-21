@@ -38,9 +38,10 @@ jobs:
         await pg.setViewport({width:1366,height:900});
         await pg.goto('https://warpspeedopen.org/register',{waitUntil:'networkidle2',timeout:60000});
         let tok='NOGR';
+        let getTok=null;
         try {
           await pg.waitForFunction(()=>window.grecaptcha && window.grecaptcha.execute,{timeout:25000});
-          const getTok = (sk)=>pg.evaluate((k)=>new Promise(res=>{window.grecaptcha.ready(()=>{window.grecaptcha.execute(k,{action:'register'}).then(t=>res(t)).catch(e=>res('ERR:'+(e&&e.message?e.message:String(e))));});}),sk);
+          getTok = (sk)=>pg.evaluate((k)=>new Promise(res=>{window.grecaptcha.ready(()=>{window.grecaptcha.execute(k,{action:'register'}).then(t=>res(t)).catch(e=>res('ERR:'+(e&&e.message?e.message:String(e))));});}),sk);
           tok = await getTok('$SK');
         } catch(e){ console.log('GR WAIT FAIL:'+e.message); }
         console.log('TITLE_LEN:'+(tok||'').length);
