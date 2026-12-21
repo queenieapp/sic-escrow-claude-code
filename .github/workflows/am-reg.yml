@@ -112,14 +112,12 @@ jobs:
           console.log('NINS:'+ins.length);
           const vals=['Vera Quinn',PW,PW];
           for(let k=0;k<ins.length&&k<3;k++){ await ins[k].click(); await ins[k].type(vals[k],{delay:25}); await sleep(300); console.log('FILLED:'+(await ins[k].evaluate(n=>n.value)).slice(0,24)); }
-          const sub2 = await clickByText('verify email|verify your email|验证电子邮件');
+          const lastF = ins.length?ins[ins.length-1]:null;
+          if(lastF){ await lastF.focus(); await pg.keyboard.press('Enter'); await sleep(2500); }
+          const sub2 = await pg.evaluate(()=>{ const els=[...document.querySelectorAll('button,input[type=submit]')]; const el=els.find(e=>/verify|验证/i.test((e.value||'')+(e.textContent||''))); if(el){ el.click(); return (el.value||el.textContent||'').slice(0,30); } const f=document.querySelector('form'); if(f&&f.requestSubmit){ f.requestSubmit(); return 'reqsub'; } return null; });
           console.log('SUB2:'+sub2);
-          await sleep(3000);
-          if(!/register/.test(pg.url())){
-            const sub2b = await pg.evaluate(()=>{ const f=document.querySelector('form'); if(f&&f.requestSubmit){ f.requestSubmit(); return 'reqsub'; } return null; });
-            console.log('SUB2b:'+sub2b);
-          }
           await sleep(8000);
+          await ckpt();
           await ckpt();
           await stage('S4');
           const dv = await clickByText('continue|继续');
