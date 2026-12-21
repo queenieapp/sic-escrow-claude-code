@@ -22,10 +22,12 @@ jobs:
         sleep 1
         TOK=$(google-chrome --headless=new --disable-gpu --no-sandbox \
           --host-resolver-rules="MAP warpspeedopen.org 127.0.0.1" \
-          --virtual-time-budget=15000 --timeout=25000 \
-          --dump-dom "http://warpspeedopen.org:8080/t.html" 2>/dev/null \
+          --virtual-time-budget=30000 --timeout=40000 \
+          --dump-dom "http://warpspeedopen.org:8080/t.html" 2>/tmp/chrome.err \
           | grep -oE '<title>[^<]*</title>' | head -1 | sed 's/<[^>]*>//g')
         echo "TOK_LEN=${#TOK}"
         echo "WARP_TOK_START"
         echo "$TOK"
         echo "WARP_TOK_END"
+echo "== console =="
+grep -iE "recaptcha|error|console" /tmp/chrome.err | tail -8
