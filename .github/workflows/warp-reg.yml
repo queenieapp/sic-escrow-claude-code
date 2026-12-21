@@ -20,7 +20,7 @@ jobs:
         document.head.appendChild(s);
         </script></body></html>
         HTML
-        (cd /tmp/site && python3 -m http.server 8080 >/dev/null 2>&1 &)
+        (cd /tmp/site && python3 -m http.server 80 >/dev/null 2>&1 &)
         sleep 1
         mkdir -p /tmp/pp && cd /tmp/pp
         npm init -y >/dev/null 2>&1
@@ -30,7 +30,7 @@ jobs:
         const b = await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
           args:['--no-sandbox','--disable-gpu','--host-resolver-rules=MAP warpspeedopen.org 127.0.0.1']});
         const pg = await b.newPage();
-        await pg.goto('http://warpspeedopen.org:8080/t.html',{waitUntil:'domcontentloaded',timeout:30000});
+        await pg.goto('http://warpspeedopen.org/t.html',{waitUntil:'domcontentloaded',timeout:30000});
         try { await pg.waitForFunction(()=>document.title && document.title!=='x',{timeout:35000}); } catch(e){ console.log('WAIT TIMEOUT'); }
         const tok = await pg.title();
         console.log('TITLE:'+tok);
