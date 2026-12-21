@@ -108,8 +108,22 @@ jobs:
           for(let k=0;k<ins.length&&k<3;k++){ if(!(await ins[k].evaluate(n=>n.value))){ await ins[k].click(); await ins[k].type(vals[k],{delay:25}); await sleep(300); } console.log('FILLED:'+(await ins[k].evaluate(n=>n.value)).slice(0,24)); }
           const lastF=ins.length?ins[ins.length-1]:null;
           if(lastF){ await lastF.focus(); await pg.keyboard.press('Enter'); await sleep(2500); }
-          const sub2=await pg.evaluate(()=>{ const els=[...document.querySelectorAll('button,input[type=submit]')]; const el=els.find(e=>/verify|验证/i.test((e.value||'')+(e.textContent||''))); if(el){el.click(); return (el.value||el.textContent||'').slice(0,30);} const f=document.querySelector('form'); if(f&&f.requestSubmit){f.requestSubmit(); return 'reqsub';} return null;});
+          const sub2=await pg.evaluate(()=>{
+            const forms=[...document.querySelectorAll('form')];
+            const rf=forms.find(f=>f.querySelector('input[type=password]'));
+            if(rf){
+              const vb=[...rf.querySelectorAll('span,button,input')].find(e=>/verify|验证/i.test((e.value||'')+(e.textContent||'')));
+              const sb=rf.querySelector('input[type=submit],button[type=submit],button');
+              const el=vb||sb;
+              if(el){ el.click(); return 'formbtn:'+(el.value||el.textContent||'').slice(0,20); }
+              if(rf.requestSubmit){ rf.requestSubmit(); return 'reqsub2'; }
+            }
+            return 'NOFORM';
+          });
           console.log('SUB2:'+sub2);
+          if(String(sub2).indexOf('NOFORM')===0){
+            console.log('FORMDOM:'+await pg.evaluate(()=>[...document.querySelectorAll('form')].map(f=>(f.id||f.name||'?')+':'+[...f.querySelectorAll('input,button')].slice(0,8).map(e=>(e.type||'')+((e.value||'')+(e.textContent||'')).trim().slice(0,18)).join('|')).join(' ~ ')));
+          }
           await sleep(8000);
         }
         try{
