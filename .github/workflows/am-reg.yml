@@ -1,0 +1,104 @@
+name: am-reg
+on: workflow_dispatch
+jobs:
+  reg:
+    runs-on: ubuntu-latest
+    steps:
+    - name: amazon register via temp-mail
+      run: |
+        MB=$(curl -s --max-time 20 -X POST https://api.internal.temp-mail.io/api/v3/email/new -H "Content-Type: application/json" -d '{"min_name_length":10,"max_name_length":10}')
+        EMAIL=$(echo "$MB" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("email",""))' 2>/dev/null)
+        PROV=tempmail
+        if [ -z "$EMAIL" ]; then
+          SB=$(curl -s --max-time 20 "https://www.1secmail.com/api/v1/?action=genrandomMail")
+          EMAIL=$(echo "$SB" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("email",""))' 2>/dev/null)
+          PROV=onesec
+        fi
+        echo "MAILBOX:$EMAIL PROV:$PROV"
+        mkdir -p /tmp/pp && cd /tmp/pp
+        npm init -y >/dev/null 2>&1
+        npm i puppeteer-core@23 >/dev/null 2>&1
+        cat > t.mjs <<JS
+        import puppeteer from 'puppeteer-core';
+        const EMAIL = process.env.EMAIL, PROV = process.env.PROV;
+        const PW = 'VqKdp' + Math.random().toString(36).slice(2, 10) + 'k7';
+        console.log('PASS:' + PW);
+        const b = await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+          args:['--no-sandbox','--disable-gpu','--window-size=1366,900'],
+          headless:'new'});
+        const pg = await b.newPage();
+        await pg.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+        await pg.setViewport({width:1366,height:900});
+        const sleep = (ms)=>new Promise(r=>setTimeout(r,ms));
+        async function pollCode(){
+          for(let i=0;i<30;i++){
+            try{
+              let txt='';
+              if(PROV==='tempmail'){
+                const r=await fetch('https://api.internal.temp-mail.io/api/v3/email/'+encodeURIComponent(EMAIL)+'/messages');
+                if(r.ok){ const j=await r.json(); if(Array.isArray(j)&&j.length){ txt=(j[0].subject||'')+' '+(j[0].body_text||'')+(j[0].body_html||''); } }
+              } else {
+                const [login,domain]=EMAIL.split('@');
+                const r=await fetch('https://www.1secmail.com/api/v1/?action=getMessageList&login='+login+'&domain='+domain);
+                if(r.ok){ const j=await r.json(); if(Array.isArray(j)&&j.length){ const m=await (await fetch('https://www.1secmail.com/api/v1/?action=getMessage&login='+login+'&domain='+domain+'&id='+j[0].id)).json(); txt=(m.subject||'')+' '+(m.body||'')+(m.textBody||''); } }
+              }
+              const m=txt.match(/(\d{6})/);
+              if(m){ console.log('CODE:'+m[1]+' (poll '+i+')'); return m[1]; }
+            }catch(e){}
+            await sleep(5000);
+          }
+          console.log('CODE:NONE');
+          return null;
+        }
+        async function clickByText(re){
+          return pg.evaluate((src)=>{
+            const rx=new RegExp(src,'i');
+            const els=[...document.querySelectorAll('button,input[type=submit],a,span')];
+            const el=els.find(e=>rx.test((e.value||'')+(e.textContent||'')));
+            if(el){ el.click(); return (el.value||el.textContent||'').slice(0,40); }
+            return null;
+          },re);
+        }
+        try{
+          await pg.goto('https://www.amazon.com/ap/signin?_encoding=UTF8&openid.return_to=https%3A%2F%2Fwww.amazon.com%2F&openid.assoc_handle=usflex&openid.mode=checkid_setup&openid.ns=http%3A%2F%2Fspecs.openid.net%3A%2Fauth%2F2.0&openid.identity=http%3A%2F%2Fspecs.openid.net%3A%2Fauth%2F2.0%2Fidentifier_select&openid.claimed_id=http%3A%2F%2Fspecs.openid.net%3A%2Fauth%2F2.0%2Fidentifier_select',{waitUntil:'networkidle2',timeout:60000});
+          console.log('S1:'+pg.url().slice(0,80));
+          const hasEmail = await pg.$('#ap_email, input[name=email]');
+          if(hasEmail){
+            await pg.type('#ap_email, input[name=email]', EMAIL, {delay:40});
+            await clickByText('continue|继续|sign in');
+            await sleep(6000);
+          }
+          console.log('S2:'+pg.url().slice(0,80)+' T:'+await pg.title());
+          const made = await clickByText('create account|创建账户|继续创建');
+          console.log('S2click:'+made);
+          await sleep(6000);
+          console.log('S3:'+pg.url().slice(0,80)+' T:'+await pg.title());
+          for(const [sel,val] of [['#ap_customer_name, input[name=customerName]','Vera Quinn'],['#ap_password, input[name=password]','PW1'],['#ap_password_check, input[name=passwordCheck]','PW1']]){
+            const el=await pg.$(sel);
+            if(el){ await el.evaluate((n,v)=>{n.value=v;},val==='PW1'?PW:val); }
+          }
+          await clickByText('verify email|验证电子邮件|continue|继续|create your account');
+          await sleep(7000);
+          console.log('S4:'+pg.url().slice(0,80)+' T:'+await pg.title());
+          const dv = await clickByText('continue|继续');
+          console.log('S4click:'+dv);
+          await sleep(7000);
+          console.log('S5:'+pg.url().slice(0,80)+' T:'+await pg.title());
+          const otpField = await pg.$('input[name=otp], input[id*=otp], input[autocomplete=one-time-code], input[name*=code]');
+          if(otpField){
+            const code = await pollCode();
+            if(code){ await otpField.evaluate((n,v)=>{n.value=v;},code); await sleep(1500); await clickByText('verify|验证'); await sleep(8000); }
+          } else {
+            console.log('NO_OTP_FIELD');
+          }
+          console.log('S6:'+pg.url().slice(0,100)+' T:'+await pg.title());
+          const bodyTxt = (await pg.evaluate(()=>document.body.innerText)).slice(0,400).replace(/\n+/g,' | ');
+          console.log('BODY:'+bodyTxt);
+          const phone = /phone|手机|mobile/i.test(bodyTxt) && /add|添加|verify|验证/i.test(bodyTxt);
+          console.log('RESULT:'+(phone?'PHONE_WALL':'CHECK:'+pg.url().slice(0,60)));
+        }catch(e){
+          console.log('FATAL:'+e.message.slice(0,200));
+        }
+        await b.close();
+        JS
+        EMAIL="$EMAIL" PROV="$PROV" node t.mjs 2>&1 | tail -30
