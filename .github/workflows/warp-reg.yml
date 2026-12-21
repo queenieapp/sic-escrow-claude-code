@@ -7,8 +7,9 @@ jobs:
     - name: token + register in-runner
       env:
         SK: 6LcCRLAtAAAAAAYuF7E9XiPX8nN9DHkErfWr0mua
-        ANON: ${{ vars.WS_ANON }}
       run: |
+        ANON=$(curl -s --max-time 25 https://warpspeedopen.org/assets/index-Xp7HqNns.js | grep -oE 'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' | head -1)
+        echo "ANON_LEN=\${#ANON}"
         mkdir -p /tmp/site
         cat > /tmp/site/t.html <<HTML
         <html><head><title>x</title></head><body><script>
@@ -42,4 +43,4 @@ jobs:
         console.log('REG_BODY:'+(await resp.text()).slice(0,400));
         console.log('REG_PW:'+pw);
         JS
-        RAND=$(openssl rand -hex 6) node t.mjs
+        RAND=$(openssl rand -hex 6) ANON=$ANON node t.mjs
