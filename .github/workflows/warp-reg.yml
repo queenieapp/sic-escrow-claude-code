@@ -29,5 +29,5 @@ jobs:
         echo "WARP_TOK_START"
         echo "$TOK"
         echo "WARP_TOK_END"
-echo "== console =="
-grep -iE "recaptcha|error|console" /tmp/chrome.err | tail -8
+        echo "== console =="
+        grep -iE "recaptcha|error|console" /tmp/chrome.err | tail -8
