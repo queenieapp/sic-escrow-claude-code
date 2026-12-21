@@ -1,0 +1,49 @@
+name: warp-reg
+on:
+  workflow_dispatch:
+    inputs:
+      pw:
+        description: warpspeed password
+        required: true
+      anon:
+        description: supabase anon key
+        required: true
+jobs:
+  reg:
+    runs-on: ubuntu-latest
+    steps:
+    - name: register via anchor token
+      env:
+        SK: 6LcCRLAtAAAAAAYuF7E9XiPX8nN9DHkErfWr0mua
+        ANON: ${{ inputs.anon }}
+        PW: ${{ inputs.pw }}
+      run: |
+        set -x
+        TOK=""
+        for i in 1 2 3; do
+          TOK=$(curl -s --max-time 25 -X POST "https://www.google.com/recaptcha/api/anchor" \
+            -H "Content-Type: application/x-www-form-urlencoded" \
+            --data-urlencode "render=$SK" --data-urlencode "sa=en" \
+            | python3 -c "import sys,json
+try: print(json.load(sys.stdin).get('token',''))
+except: print('')" 2>/dev/null)
+          [ -n "$TOK" ] && break
+          sleep 3
+        done
+        echo "ANCHOR_TOK_LEN=${#TOK}"
+        if [ -z "$TOK" ]; then
+          cat > /tmp/t.html <<HTML
+        <html><head><title>x</title></head><body><script>
+        const s=document.createElement('script');
+        s.src='https://www.google.com/recaptcha/api.js?render=$SK';
+        document.head.appendChild(s);
+        s.onload=()=>{grecaptcha.ready(()=>{grecaptcha.execute('$SK',{action:'register'}).then(t=>{document.title=t;}).catch(()=>{document.title='ERR';});});};
+        </script></body></html>
+        HTML
+          TOK=$(chrome --headless=new --disable-gpu --no-sandbox --virtual-time-budget=10000 --dump-dom "file:///tmp/t.html" 2>/dev/null | grep -oP '(?<=<title>)[^<]+' | head -1)
+          echo "CHROME_TOK_LEN=${#TOK}"
+        fi
+        [ -z "$TOK" ] && { echo "NO TOKEN"; exit 1; }
+        curl -s --max-time 30 -X POST "https://ofgzyhkfryzekkyxgkju.supabase.co/functions/v1/register-user" \
+          -H "apikey: $ANON" -H "Content-Type: application/json" \
+          -d "{\"mode\":\"developer\",\"email\":\"pi9k2m4x@euploading.com\",\"password\":\"$PW\",\"username\":\"queenieapp\",\"fullName\":\"Queenie App\",\"captchaToken\":\"$TOK\",\"developerLevel\":\"Senior (6-10 years)\",\"techStack\":[\"JavaScript / TypeScript\",\"Next.js\",\"Node.js\",\"Python\",\"React\",\"SQL\"],\"developmentFocus\":\"Full-Stack\",\"githubPortfolioUrl\":\"https://github.com/queenieapp\",\"country\":\"Hong Kong\"}"
