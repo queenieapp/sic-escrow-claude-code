@@ -71,9 +71,12 @@ jobs:
             await stage('S1b');
           }
           const em = await pg.$('#ap_email, input[name="email"]');
-          if(em){ await em.evaluate((n,v)=>{n.value=v;n.dispatchEvent(new Event('input',{bubbles:true}));},EMAIL); await sleep(1000); }
-          await clickByText('continue|sign in|继续|登录');
-          await sleep(7000);
+          console.log('EM_FOUND:'+!!em);
+          if(em){ await em.click(); await em.type(EMAIL,{delay:30}); await sleep(800);
+            console.log('EM_VAL:'+(await em.evaluate(n=>n.value)).slice(0,40)); }
+          const sub = await pg.evaluate(()=>{ const el=document.querySelector('input#continue, button#continue, #continue, input[type=submit], button[type=submit]'); if(el){ el.click(); return (el.id||el.type); } return null; });
+          console.log('SUB:'+sub);
+          await sleep(8000);
           await stage('S2');
           const made = await clickByText('create account|create your account|创建账户|继续创建');
           console.log('S2click:'+made);
@@ -83,7 +86,8 @@ jobs:
             const el=await pg.$(sel);
             if(el){ await el.evaluate((n,v)=>{n.value=v;},sel.includes('customer')?'Vera Quinn':PW); await sleep(500); }
           }
-          await clickByText('verify email|verify your email|验证电子邮件|continue|继续|create your account');
+          const sub2 = await pg.evaluate(()=>{ const el=document.querySelector('input#continue, button#continue, #continue, input[type=submit], button[type=submit]'); if(el){ el.click(); return (el.id||el.type); } return null; });
+          console.log('SUB2:'+sub2);
           await sleep(8000);
           await stage('S4');
           const dv = await clickByText('continue|继续');
