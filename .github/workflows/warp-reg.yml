@@ -4,30 +4,33 @@ jobs:
   tok:
     runs-on: ubuntu-latest
     steps:
-    - name: fetch recaptcha v3 token
+    - name: debug recaptcha fetch
       env:
         SK: 6LcCRLAtAAAAAAYuF7E9XiPX8nN9DHkErfWr0mua
       run: |
-        TOK=""
-        for i in 1 2 3; do
-          TOK=$(curl -s --max-time 25 -X POST "https://www.google.com/recaptcha/api/anchor" \
-            -H "Content-Type: application/x-www-form-urlencoded" \
-            --data-urlencode "render=$SK" --data-urlencode "sa=en" \
-            | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))" 2>/dev/null || true)
-          [ -n "$TOK" ] && break
-          sleep 3
-        done
-        echo "ANCHOR_TOK_LEN=${#TOK}"
-        if [ -z "$TOK" ]; then
-          cat > /tmp/t.html <<HTML
+        echo "== anchor raw =="
+        curl -sS --max-time 25 -X POST "https://www.google.com/recaptcha/api/anchor" \
+          -H "Content-Type: application/x-www-form-urlencoded" \
+          --data-urlencode "render=$SK" --data-urlencode "sa=en" \
+          -w "\nHTTP:%{http_code}\n" 2>&1 | head -c 1500
+        echo
+        echo "== anchor GET variant =="
+        curl -sS --max-time 25 "https://www.google.com/recaptcha/api2/anchor?ar=1&k=$SK&co=aHR0cHM6Ly93YXJwc3BlZWRvcGVuLm9yZw..&v=abc&size=invisible&cb=1" -w "\nHTTP:%{http_code}\n" 2>&1 | head -c 400
+        echo
+        echo "== chrome version =="
+        chrome --version 2>&1 || google-chrome --version 2>&1 || which chromium-browser chromium 2>&1
+        echo "== chrome token attempt =="
+        cat > /tmp/t.html <<HTML
         <html><head><title>x</title></head><body><script>
         const s=document.createElement('script');
         s.src='https://www.google.com/recaptcha/api.js?render=$SK';
+        s.onload=function(){grecaptcha.ready(function(){grecaptcha.execute('$SK',{action:'register'}).then(function(t){document.title=t;}).catch(function(e){document.title='ERR:'+e;});});};
+        s.onerror=function(){document.title='LOADERR';};
         document.head.appendChild(s);
-        s.onload=()=>{grecaptcha.ready(()=>{grecaptcha.execute('$SK',{action:'register'}).then(t=>{document.title=t;}).catch(()=>{document.title='ERR';});});};
         </script></body></html>
         HTML
-          TOK=$(chrome --headless=new --disable-gpu --no-sandbox --virtual-time-budget=10000 --dump-dom "file:///tmp/t.html" 2>/dev/null | grep -oP '(?<=<title>)[^<]+' | head -1)
-          echo "CHROME_TOK_LEN=${#TOK}"
-        fi
-        echo "WARP_TOK=$TOK"
+        CH=$(command -v chrome || command -v google-chrome || command -v chromium-browser || command -v chromium)
+        echo "CH=$CH"
+        "$CH" --headless=new --disable-gpu --no-sandbox --virtual-time-budget=15000 --timeout=20000 --dump-dom "file:///tmp/t.html" 2>/tmp/chrome.err | grep -oE '<title>[^<]*</title>' | head -2
+        echo "== chrome stderr tail =="
+        tail -5 /tmp/chrome.err
