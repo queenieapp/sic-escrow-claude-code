@@ -30,6 +30,8 @@ jobs:
         await pg.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
         await pg.setViewport({width:1366,height:900});
         const sleep = (ms)=>new Promise(r=>setTimeout(r,ms));
+        const bodySnip = async ()=> (await pg.evaluate(()=>document.body.innerText).catch(()=> '')).slice(0,220).replace(/\n+/g,' | ');
+        const stage = async (tag)=>{ console.log(tag+' URL:'+pg.url().slice(0,90)+' T:'+(await pg.title().catch(()=>''))+' B:'+await bodySnip()); };
         async function pollCode(){
           for(let i=0;i<30;i++){
             try{
@@ -60,42 +62,42 @@ jobs:
           },re);
         }
         try{
-          await pg.goto('https://www.amazon.com/ap/signin?_encoding=UTF8&openid.return_to=https%3A%2F%2Fwww.amazon.com%2F&openid.assoc_handle=usflex&openid.mode=checkid_setup&openid.ns=http%3A%2F%2Fspecs.openid.net%3A%2Fauth%2F2.0&openid.identity=http%3A%2F%2Fspecs.openid.net%3A%2Fauth%2F2.0%2Fidentifier_select&openid.claimed_id=http%3A%2F%2Fspecs.openid.net%3A%2Fauth%2F2.0%2Fidentifier_select',{waitUntil:'networkidle2',timeout:60000});
-          console.log('S1:'+pg.url().slice(0,80));
-          const hasEmail = await pg.$('#ap_email, input[name=email]');
-          if(hasEmail){
-            await pg.type('#ap_email, input[name=email]', EMAIL, {delay:40});
-            await clickByText('continue|继续|sign in');
-            await sleep(6000);
-          }
-          console.log('S2:'+pg.url().slice(0,80)+' T:'+await pg.title());
-          const made = await clickByText('create account|创建账户|继续创建');
-          console.log('S2click:'+made);
+          await pg.goto('https://www.amazon.com/gp/css/order-history?ref_=nav_orders_first',{waitUntil:'domcontentloaded',timeout:60000});
           await sleep(6000);
-          console.log('S3:'+pg.url().slice(0,80)+' T:'+await pg.title());
-          for(const [sel,val] of [['#ap_customer_name, input[name=customerName]','Vera Quinn'],['#ap_password, input[name=password]','PW1'],['#ap_password_check, input[name=passwordCheck]','PW1']]){
-            const el=await pg.$(sel);
-            if(el){ await el.evaluate((n,v)=>{n.value=v;},val==='PW1'?PW:val); }
+          await stage('S1');
+          if(!/signin|ap\/cvf/.test(pg.url())){
+            await pg.goto('https://www.amazon.com/ap/signin?openid.pape.max_auth_age=0&openid.return_to=https%3A%2F%2Fwww.amazon.com%2F&openid.assoc_handle=usflex&openid.mode=checkid_setup&openid.ns=http%3A%2F%2Fspecs.openid.net%3A%2Fauth%2F2.0',{waitUntil:'domcontentloaded',timeout:60000});
+            await sleep(6000);
+            await stage('S1b');
           }
-          await clickByText('verify email|验证电子邮件|continue|继续|create your account');
+          const em = await pg.$('#ap_email, input[name="email"]');
+          if(em){ await em.evaluate((n,v)=>{n.value=v;n.dispatchEvent(new Event('input',{bubbles:true}));},EMAIL); await sleep(1000); }
+          await clickByText('continue|sign in|继续|登录');
           await sleep(7000);
-          console.log('S4:'+pg.url().slice(0,80)+' T:'+await pg.title());
+          await stage('S2');
+          const made = await clickByText('create account|create your account|创建账户|继续创建');
+          console.log('S2click:'+made);
+          await sleep(7000);
+          await stage('S3');
+          for(const sel of ['#ap_customer_name, input[name="customerName"]','#ap_password, input[name="password"]','#ap_password_check, input[name="passwordCheck"]']){
+            const el=await pg.$(sel);
+            if(el){ await el.evaluate((n,v)=>{n.value=v;},sel.includes('customer')?'Vera Quinn':PW); await sleep(500); }
+          }
+          await clickByText('verify email|verify your email|验证电子邮件|continue|继续|create your account');
+          await sleep(8000);
+          await stage('S4');
           const dv = await clickByText('continue|继续');
           console.log('S4click:'+dv);
-          await sleep(7000);
-          console.log('S5:'+pg.url().slice(0,80)+' T:'+await pg.title());
-          const otpField = await pg.$('input[name=otp], input[id*=otp], input[autocomplete=one-time-code], input[name*=code]');
+          await sleep(8000);
+          await stage('S5');
+          const otpField = await pg.$('input[name="otp"], input[id*="otp"], input[autocomplete="one-time-code"], input[name*="code"]');
           if(otpField){
             const code = await pollCode();
-            if(code){ await otpField.evaluate((n,v)=>{n.value=v;},code); await sleep(1500); await clickByText('verify|验证'); await sleep(8000); }
-          } else {
-            console.log('NO_OTP_FIELD');
-          }
-          console.log('S6:'+pg.url().slice(0,100)+' T:'+await pg.title());
-          const bodyTxt = (await pg.evaluate(()=>document.body.innerText)).slice(0,400).replace(/\n+/g,' | ');
-          console.log('BODY:'+bodyTxt);
-          const phone = /phone|手机|mobile/i.test(bodyTxt) && /add|添加|verify|验证/i.test(bodyTxt);
-          console.log('RESULT:'+(phone?'PHONE_WALL':'CHECK:'+pg.url().slice(0,60)));
+            if(code){ await otpField.evaluate((n,v)=>{n.value=v;},code); await sleep(1500); await clickByText('verify|验证'); await sleep(9000); }
+          } else { console.log('NO_OTP_FIELD'); }
+          await stage('S6');
+          const phone = /phone|手机|mobile/i.test(await bodySnip()) ;
+          console.log('RESULT:'+(phone?'PHONE_WALL':'CHECK:'+pg.url().slice(0,70)));
         }catch(e){
           console.log('FATAL:'+e.message.slice(0,200));
         }
