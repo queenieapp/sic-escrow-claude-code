@@ -63,11 +63,16 @@ jobs:
         }
         async function ensureRegister(){
           if(/ap\/register|cvf/.test(pg.url())) return;
-          await pg.goto('https://www.amazon.com/ap/register?_encoding=UTF8&openid.return_to=https%3A%2F%2Fwww.amazon.com%2F&openid.assoc_handle=usflex&openid.mode=checkid_setup&openid.ns=http%3A%2F%2Fspecs.openid.net%3A%2Fauth%2F2.0',{waitUntil:'domcontentloaded',timeout:60000});
+          await pg.goto('https://www.amazon.com/gp/css/order-history?ref_=nav_orders_first',{waitUntil:'domcontentloaded',timeout:60000});
           await sleep(6000);
-          const em=await pg.$('#ap_email, input[name="email"]');
-          if(em){ await em.click(); await em.type(EMAIL,{delay:25}); await sleep(600); console.log('REG_EM_FILLED'); }
-          await stage('REG');
+          if(/ap\/signin/.test(pg.url())){
+            const em=await pg.$('#ap_email, input[name="email"]');
+            if(em){ await em.click(); await em.type(EMAIL,{delay:25}); await sleep(600); console.log('REG_EM_FILLED'); }
+            await pg.evaluate(()=>{ const f=document.querySelector('form'); if(f&&f.requestSubmit) f.requestSubmit(); });
+            await sleep(7000);
+            await ckpt();
+          }
+          await stage('REG2');
         }
         async function ckpt(){
           if(!/checkpoint/.test(pg.url())) return false;
