@@ -4,7 +4,7 @@ jobs:
   tok:
     runs-on: ubuntu-latest
     steps:
-    - name: fetch token with spoofed origin
+    - name: fetch token via puppeteer
       env:
         SK: 6LcCRLAtAAAAAAYuF7E9XiPX8nN9DHkErfWr0mua
       run: |
@@ -20,14 +20,21 @@ jobs:
         HTML
         (cd /tmp/site && python3 -m http.server 8080 >/dev/null 2>&1 &)
         sleep 1
-        TOK=$(google-chrome --headless=new --disable-gpu --no-sandbox \
-          --host-resolver-rules="MAP warpspeedopen.org 127.0.0.1" \
-          --virtual-time-budget=30000 --timeout=40000 \
-          --dump-dom "http://warpspeedopen.org:8080/t.html" 2>/tmp/chrome.err \
-          | grep -oE '<title>[^<]*</title>' | head -1 | sed 's/<[^>]*>//g')
-        echo "TOK_LEN=${#TOK}"
-        echo "WARP_TOK_START"
-        echo "$TOK"
-        echo "WARP_TOK_END"
-        echo "== console =="
-        grep -iE "recaptcha|error|console" /tmp/chrome.err | tail -8
+        mkdir -p /tmp/pp && cd /tmp/pp
+        npm init -y >/dev/null 2>&1
+        npm i puppeteer-core@23 >/dev/null 2>&1
+        cat > t.mjs <<JS
+        import puppeteer from 'puppeteer-core';
+        const b = await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+          args:['--no-sandbox','--disable-gpu','--host-resolver-rules=MAP warpspeedopen.org 127.0.0.1']});
+        const pg = await b.newPage();
+        pg.on('console',m=>console.log('PAGE:',m.text()));
+        pg.on('pageerror',e=>console.log('PAGEERR:',e.message));
+        await pg.goto('http://warpspeedopen.org:8080/t.html',{waitUntil:'domcontentloaded',timeout:30000});
+        try {
+          await pg.waitForFunction(()=>document.title && document.title!=='x',{timeout:35000});
+        } catch(e){ console.log('WAIT TIMEOUT'); }
+        console.log('TITLE:'+await pg.title());
+        await b.close();
+        JS
+        node t.mjs
