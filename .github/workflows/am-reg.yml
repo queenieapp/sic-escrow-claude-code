@@ -18,7 +18,7 @@ jobs:
         mkdir -p /tmp/pp && cd /tmp/pp
         npm init -y >/dev/null 2>&1
         npm i puppeteer-core@23 >/dev/null 2>&1
-        cat > t.mjs <<JS
+        cat > t.mjs <<'JS'
         import puppeteer from 'puppeteer-core';
         const EMAIL = process.env.EMAIL, PROV = process.env.PROV;
         const PW = 'VqKdp' + Math.random().toString(36).slice(2, 10) + 'k7';

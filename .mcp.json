@@ -23,6 +23,10 @@
         "SIC_MCP_ALLOW_WRITES": "false",
         "SIC_MCP_MAX_TASK_USDC": "5"
       }
+    },
+    "agent-desktop": {
+      "command": "agent-desktop",
+      "args": ["mcp"]
     }
   }
 }
