@@ -40,16 +40,27 @@ jobs:
         let tok='NOGR';
         try {
           await pg.waitForFunction(()=>window.grecaptcha && window.grecaptcha.execute,{timeout:25000});
-          tok = await pg.evaluate((sk)=>new Promise(res=>{window.grecaptcha.ready(()=>{window.grecaptcha.execute(sk,{action:'register'}).then(t=>res(t)).catch(e=>res('ERR:'+(e&&e.message?e.message:String(e))));});}),'$SK');
+          const getTok = (sk)=>pg.evaluate((k)=>new Promise(res=>{window.grecaptcha.ready(()=>{window.grecaptcha.execute(k,{action:'register'}).then(t=>res(t)).catch(e=>res('ERR:'+(e&&e.message?e.message:String(e))));});}),sk);
+          tok = await getTok('$SK');
         } catch(e){ console.log('GR WAIT FAIL:'+e.message); }
-        console.log('TITLE:'+tok);
-        await b.close();
-        if(!tok || tok==='NOGR' || tok.startsWith('ERR')){ process.exit(1); }
+        console.log('TITLE_LEN:'+(tok||'').length);
         const pw = 'Ws' + process.env.RAND + 'q7!Z';
-        const body = {mode:'developer',email:'pi9k2m4x@euploading.com',password:pw,username:'queenieapp',fullName:'Queenie App',captchaToken:tok,developerLevel:'Senior (6-10 years)',techStack:['JavaScript / TypeScript','Next.js','Node.js','Python','React','SQL'],developmentFocus:'Full-Stack',githubPortfolioUrl:'https://github.com/queenieapp',country:'Hong Kong'};
-        const resp = await fetch('https://ofgzyhkfryzekkyxgkju.supabase.co/functions/v1/register-user',{method:'POST',headers:{'apikey':process.env.ANON,'Content-Type':'application/json','Origin':'https://warpspeedopen.org','Referer':'https://warpspeedopen.org/register'},body:JSON.stringify(body)});
-        console.log('REG_STATUS:'+resp.status);
-        console.log('REG_BODY:'+(await resp.text()).slice(0,400));
-        console.log('REG_PW:'+pw);
+        let okStatus=0;
+        for(let attempt=1;attempt<=4;attempt++){
+          if(!tok || tok==='NOGR' || tok.startsWith('ERR')){ console.log('ATTEMPT'+attempt+': BAD TOKEN '+tok.slice(0,40)); }
+          else {
+            const body = {mode:'developer',email:'pi9k2m4x@euploading.com',password:pw,username:'queenieapp',fullName:'Queenie App',captchaToken:tok,developerLevel:'Senior (6-10 years)',techStack:['JavaScript / TypeScript','Next.js','Node.js','Python','React','SQL'],developmentFocus:'Full-Stack',githubPortfolioUrl:'https://github.com/queenieapp',country:'Hong Kong'};
+            const resp = await fetch('https://ofgzyhkfryzekkyxgkju.supabase.co/functions/v1/register-user',{method:'POST',headers:{'apikey':process.env.ANON,'Content-Type':'application/json','Origin':'https://warpspeedopen.org','Referer':'https://warpspeedopen.org/register'},body:JSON.stringify(body)});
+            const txt = await resp.text();
+            console.log('ATTEMPT'+attempt+' STATUS:'+resp.status+' BODY:'+txt.slice(0,300));
+            okStatus=resp.status;
+            if(resp.status===200||resp.status===201) break;
+          }
+          await new Promise(r=>setTimeout(r,3000));
+          tok = await getTok('$SK').catch(()=>'ERR:regen');
+          console.log('REGEN_LEN:'+(tok||'').length);
+        }
+        await b.close();
+        if(okStatus===200||okStatus===201){ console.log('REG_PW:'+pw); }
         JS
         RAND=$(openssl rand -hex 6) ANON=$ANON node t.mjs
