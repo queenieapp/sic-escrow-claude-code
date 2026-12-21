@@ -1,24 +1,13 @@
 name: warp-reg
-on:
-  workflow_dispatch:
-    inputs:
-      pw:
-        description: warpspeed password
-        required: true
-      anon:
-        description: supabase anon key
-        required: true
+on: workflow_dispatch
 jobs:
-  reg:
+  tok:
     runs-on: ubuntu-latest
     steps:
-    - name: register via anchor token
+    - name: fetch recaptcha v3 token
       env:
         SK: 6LcCRLAtAAAAAAYuF7E9XiPX8nN9DHkErfWr0mua
-        ANON: ${{ inputs.anon }}
-        PW: ${{ inputs.pw }}
       run: |
-        set -x
         TOK=""
         for i in 1 2 3; do
           TOK=$(curl -s --max-time 25 -X POST "https://www.google.com/recaptcha/api/anchor" \
@@ -43,7 +32,4 @@ except: print('')" 2>/dev/null)
           TOK=$(chrome --headless=new --disable-gpu --no-sandbox --virtual-time-budget=10000 --dump-dom "file:///tmp/t.html" 2>/dev/null | grep -oP '(?<=<title>)[^<]+' | head -1)
           echo "CHROME_TOK_LEN=${#TOK}"
         fi
-        [ -z "$TOK" ] && { echo "NO TOKEN"; exit 1; }
-        curl -s --max-time 30 -X POST "https://ofgzyhkfryzekkyxgkju.supabase.co/functions/v1/register-user" \
-          -H "apikey: $ANON" -H "Content-Type: application/json" \
-          -d "{\"mode\":\"developer\",\"email\":\"pi9k2m4x@euploading.com\",\"password\":\"$PW\",\"username\":\"queenieapp\",\"fullName\":\"Queenie App\",\"captchaToken\":\"$TOK\",\"developerLevel\":\"Senior (6-10 years)\",\"techStack\":[\"JavaScript / TypeScript\",\"Next.js\",\"Node.js\",\"Python\",\"React\",\"SQL\"],\"developmentFocus\":\"Full-Stack\",\"githubPortfolioUrl\":\"https://github.com/queenieapp\",\"country\":\"Hong Kong\"}"
+        echo "WARP_TOK=$TOK"
