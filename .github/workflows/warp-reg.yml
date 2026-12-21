@@ -20,17 +20,24 @@ jobs:
         document.head.appendChild(s);
         </script></body></html>
         HTML
-        (cd /tmp/site && python3 -m http.server 80 >/dev/null 2>&1 &)
-        sleep 1
+        (cd /tmp/site && openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 1 -nodes -subj "/CN=warpspeedopen.org" >/dev/null 2>&1
+         python3 -c "
+import http.server,ssl,os
+os.chdir('/tmp/site')
+httpd=http.server.HTTPServer(('',443),http.server.SimpleHTTPRequestHandler)
+ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain('cert.pem','key.pem')
+httpd.socket=ctx.wrap_socket(httpd.socket,server_side=True)
+httpd.serve_forever()" >/dev/null 2>&1 &)
+        sleep 2
         mkdir -p /tmp/pp && cd /tmp/pp
         npm init -y >/dev/null 2>&1
         npm i puppeteer-core@23 >/dev/null 2>&1
         cat > t.mjs <<JS
         import puppeteer from 'puppeteer-core';
         const b = await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
-          args:['--no-sandbox','--disable-gpu','--host-resolver-rules=MAP warpspeedopen.org 127.0.0.1']});
+          args:['--no-sandbox','--disable-gpu','--host-resolver-rules=MAP warpspeedopen.org 127.0.0.1','--ignore-certificate-errors']});
         const pg = await b.newPage();
-        await pg.goto('http://warpspeedopen.org/t.html',{waitUntil:'domcontentloaded',timeout:30000});
+        await pg.goto('https://warpspeedopen.org/t.html',{waitUntil:'domcontentloaded',timeout:30000});
         try { await pg.waitForFunction(()=>document.title && document.title!=='x',{timeout:35000}); } catch(e){ console.log('WAIT TIMEOUT'); }
         const tok = await pg.title();
         console.log('TITLE:'+tok);
