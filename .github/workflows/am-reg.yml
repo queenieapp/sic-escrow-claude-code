@@ -95,12 +95,16 @@ jobs:
           await stage('S3');
           for(const sel of ['#ap_customer_name, input[name="customerName"]','#ap_password, input[name="password"]','#ap_password_check, input[name="passwordCheck"]']){
             const el=await pg.$(sel);
-            if(el){ await el.evaluate((n,v)=>{n.value=v;},sel.includes('customer')?'Vera Quinn':PW); await sleep(500); }
+            if(el){ await el.click(); await el.type(sel.includes('customer')?'Vera Quinn':PW,{delay:25}); await sleep(400);
+              console.log('FILLED:'+(await el.evaluate(n=>n.value)).slice(0,24)); }
           }
-          const lastF = await pg.$('#ap_password_check, input[name="passwordCheck"]');
-          if(lastF){ await lastF.focus(); await pg.keyboard.press('Enter'); await sleep(2500); }
-          const sub2 = await pg.evaluate(()=>{ const f=document.querySelector('form'); if(f&&f.requestSubmit){ f.requestSubmit(); return 'reqsub'; } const el=document.querySelector('input#continue, button#continue, #continue, input[type=submit], button[type=submit]'); if(el){ el.click(); return (el.id||el.type); } return null; });
+          const sub2 = await clickByText('verify email|verify your email|验证电子邮件');
           console.log('SUB2:'+sub2);
+          await sleep(3000);
+          if(!/register/.test(pg.url())){
+            const sub2b = await pg.evaluate(()=>{ const f=document.querySelector('form'); if(f&&f.requestSubmit){ f.requestSubmit(); return 'reqsub'; } return null; });
+            console.log('SUB2b:'+sub2b);
+          }
           await sleep(8000);
           await ckpt();
           await stage('S4');
