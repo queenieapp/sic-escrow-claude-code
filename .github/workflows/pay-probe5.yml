@@ -20,9 +20,9 @@ jobs:
           await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});window.chrome={runtime:{}};});
           const apis=[];
           pg.on('response',async r=>{const u=r.url();
-            if(/quickreg|GetToken|SaveUTM|Save|Register|Create|Check|Email|captcha|arkose/i.test(u)&&!/assets|\.css|\.svg|\.png|\.woff|google-analytics|gstatic/i.test(u)){
+            if(/gw-quickreg|quickregistration|arkose|funcaptcha|captcha/i.test(u)&&!/assets|\.css|\.svg|\.png|\.woff|google-analytics|gstatic/i.test(u)){
               let bd='';try{bd=(await r.text()).slice(0,300);}catch(e){}
-              apis.push({u:u.slice(0,110),st:r.status(),pd:(r.request().postData()||'').slice(0,200),bd:bd.replace(/\s+/g,' ').slice(0,700)});}});
+              apis.push({u:u.slice(0,110),st:r.status(),pd:(r.request().postData()||'').slice(0,200),bd:bd.replace(/\s+/g,' ').slice(0,1500)});}});
           const snap=async(tag)=>{
             const d=await pg.evaluate(()=>{
               const vis=e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);
@@ -69,6 +69,7 @@ jobs:
             await snap('S1');
             console.log('###API1 '+JSON.stringify(apis.slice(-14)));
             console.log('###GTD '+JSON.stringify((apis.find(a=>/GetTokenDetails/.test(a.u))||{}).bd||''));
+            console.log('###QRAPI '+JSON.stringify(apis.map(a=>a.u.replace(/.*api\//,'').slice(0,50)+'|'+a.st)));
             // if advanced, try individual + continue
             const acc=await pg.evaluate(()=>{
               let b=[...document.querySelectorAll('button,a[role=button],label,[role=radio]')]
