@@ -14,7 +14,7 @@ jobs:
         run: cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
       - name: solve
         env:
-          TAG: s11
+          TAG: s12
           GT: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd /tmp
