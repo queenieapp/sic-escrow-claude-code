@@ -49,15 +49,24 @@ jobs:
           await pg.keyboard.type(PW,{delay:60});
           await sleep(500);
           // honeypot: leave user[confirm_password] EMPTY
-          // birthday
-          await pg.evaluate(()=>{const y=document.getElementById('user_date_of_birth_1i');if(y){y.focus();y.value='';}});
-          await pg.keyboard.type('1990',{delay:60});
-          await sleep(300);
-          await pg.evaluate(()=>{const m=document.getElementById('user_date_of_birth_2i');if(m){m.focus();m.value='';}});
-          await pg.keyboard.type('06',{delay:60});
-          await sleep(300);
-          await pg.evaluate(()=>{const d=document.getElementById('user_date_of_birth_3i');if(d){d.focus();d.value='';}});
-          await pg.keyboard.type('15',{delay:60});
+          // birthday — use evaluate with input events
+          await pg.evaluate(()=>{
+            const set=(id,v)=>{const el=document.getElementById(id);if(el){el.focus();el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));el.blur();}};
+            set('user_date_of_birth_1i','1990');
+            set('user_date_of_birth_2i','06');
+            set('user_date_of_birth_3i','15');
+          });
+          await sleep(500);
+          // terms checkbox — find and check
+          await pg.evaluate(()=>{
+            const cbs=[...document.querySelectorAll('input[type="checkbox"]')];
+            // the terms one is usually near "terms of service" text
+            const terms=cbs.find(cb=>{
+              const label=cb.closest('label')||cb.parentElement;
+              return label&&/terms|privacy|agree/i.test(label.innerText||'');
+            })||cbs[cbs.length-1];
+            if(terms&&!terms.checked)terms.click();
+          });
           await sleep(500);
           // verify
           const chk=await pg.evaluate(()=>{
@@ -68,7 +77,8 @@ jobs:
             const y=document.getElementById('user_date_of_birth_1i');
             const mo=document.getElementById('user_date_of_birth_2i');
             const d=document.getElementById('user_date_of_birth_3i');
-            return{user:u?.value,email:e?.value,pwLen:p?.value?.length,pwConfLen:pc?.value?.length,bday:y?.value+'/'+mo?.value+'/'+d?.value};
+            const cb=document.querySelector('input[type="checkbox"]');
+            return{user:u?.value,email:e?.value,pwLen:p?.value?.length,pwConfLen:pc?.value?.length,bday:y?.value+'/'+mo?.value+'/'+d?.value,termsChecked:cb?.checked};
           });
           console.log('###FORM_CHECK '+JSON.stringify(chk));
           // find and click submit button
