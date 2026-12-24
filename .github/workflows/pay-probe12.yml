@@ -1,0 +1,42 @@
+name: pay-probe12
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: deps
+        run: cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
+      - name: dump chunk urls + requestReference
+        run: |
+          cd /tmp
+          cat > po12.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          const scripts=[];
+          pg.on('response',async r=>{const u=r.url();
+            if(/\.js(\?|$)/.test(u)&&!/google|gstatic|doubleclick|bing|linkedin|amplitude|fullstory|dynatrace|ruxit|bat\./i.test(u)){
+              let bd='';try{bd=await r.text();}catch(e){}
+              if(bd.length>2000)scripts.push({u,bd});}});
+          await pg.goto('https://app.payoneer.com/reg?BusinessLine=8&langid=1&pid=gw6R773uKzs30CZaFIaq9A%3D%3D',{waitUntil:'networkidle2',timeout:70000});
+          await sleep(7000);
+          console.log('###N '+scripts.length);
+          // find chunks containing requestReference / SendCode / CreateUser
+          for(const s of scripts){
+            if(/requestReference|SendCode|CreateUser|StartRegistration/.test(s.bd)){
+              console.log('###CHUNK '+s.u.slice(-50)+' len='+s.bd.length);
+              for(const m of s.bd.matchAll(/.{0,80}requestReference.{0,120}/g)){
+                console.log('  RR: '+m[0].replace(/\s+/g,' ').slice(0,200));
+              }
+            }
+          }
+          // dump all chunk urls for reference
+          console.log('###URLS '+scripts.map(s=>s.u.replace(/https?:\/\/[^/]+/,'').slice(-44)).join('\n'));
+          await b.close();
+          JS
+          node po12.mjs 2>&1 | grep -E '^###|  RR:' | head -50
