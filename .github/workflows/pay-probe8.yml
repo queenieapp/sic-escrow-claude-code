@@ -1,0 +1,69 @@
+name: pay-probe8
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: deps
+        run: cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
+      - name: reg full flow + js dump
+        run: |
+          cd /tmp
+          cat > po8.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});window.chrome={runtime:{}};});
+          const scripts=[];const apis=[];
+          pg.on('response',async r=>{const u=r.url();
+            if(/\.js(\?|$)/.test(u)&&/app\.payoneer\.com\/reg\/script/.test(u)){let bd='';try{bd=await r.text();}catch(e){}scripts.push({u,bd});}
+            if(/gw-quickreg|quickreg|arkose|funcaptcha|captcha|register|verify/i.test(u)&&!/assets|\.css|\.svg|\.png|\.woff|google|gstatic|doubleclick|bing|linkedin|amplitude|fullstory|dynatrace|ruxit/i.test(u)){
+              let bd='';try{bd=(await r.text()).slice(0,500);}catch(e){}
+              apis.push({u:u.replace(/.*api\//,'api/').slice(0,80),st:r.status(),pd:(r.request().postData()||'').slice(0,260),bd:bd.replace(/\s+/g,' ').slice(0,300)});}});
+          const snap=async(tag)=>{const d=await pg.evaluate(()=>{
+              const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0;};
+              return {url:location.href.slice(0,100),
+                inputs:[...document.querySelectorAll('input,select')].filter(vis).map(e=>({ty:e.type||'',name:e.name||'',id:e.id||'',ph:e.placeholder||'',val:(e.value||'').slice(0,24)})),
+                checks:[...document.querySelectorAll('input[type=checkbox],[role=checkbox]')].filter(vis).map(e=>(e.name||e.id||'')+'|'+(e.getAttribute('aria-label')||e.closest('label')?.innerText||'').slice(0,50)),
+                text:(document.body.innerText||'').replace(/\s+/g,' ').slice(0,700)};});
+            console.log('###'+tag+' '+JSON.stringify(d));};
+          let mail='po8probe'+Date.now()+'@tanpony.com';
+          try{const d=await (await fetch('https://api.internal.temp-mail.io/api/v3/domains',{})).json();
+            const doms=((d&&d.domains)||[]).map(x=>x.name).filter(n=>!/ooynib|euploading/.test(n));
+            const pick=(doms.find(n=>/tanpony|olipii/.test(n))||doms[0]);
+            if(pick){const n=await (await fetch('https://api.internal.temp-mail.io/api/v3/email/new',{method:'POST',
+              headers:{'Content-Type':'application/json'},body:JSON.stringify({domain:pick})})).json();if(n&&n.email)mail=n.email;}}catch(e){}
+          console.log('###MAIL '+mail);
+          const P='gw6R773uKzs30CZaFIaq9A%3D%3D';
+          try{
+            await pg.goto('https://app.payoneer.com/reg?BusinessLine=8&langid=1&pid='+P,{waitUntil:'domcontentloaded',timeout:70000});
+            await sleep(9000);
+            await snap('S0');
+            await pg.evaluate(v=>{const el=document.querySelector('#email,[name=email]');if(!el)return;
+              const d=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+              d.call(el,v);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));},mail);
+            await sleep(700);
+            await pg.evaluate(()=>{const b=[...document.querySelectorAll('button[type=submit]')][0]||[...document.querySelectorAll('button')].find(x=>/^next$/i.test((x.innerText||'').trim()));if(b)b.click();});
+            await sleep(11000);
+            await snap('S1');
+            // check any checkbox then next
+            await pg.evaluate(()=>{document.querySelectorAll('input[type=checkbox]').forEach(c=>{if(!c.checked)c.click();});});
+            await sleep(500);
+            await pg.evaluate(()=>{const b=[...document.querySelectorAll('button[type=submit]')][0]||[...document.querySelectorAll('button')].find(x=>/next|continue|register/i.test((x.innerText||'').trim()));if(b)b.click();});
+            await sleep(11000);
+            await snap('S2');
+            // dump js endpoints
+            const eps=new Set();
+            for(const s of scripts){for(const m of s.bd.matchAll(/["'](\/?api\/[a-zA-Z0-9/_-]{3,60})["']/g))eps.add(m[1]);}
+            console.log('###JSEPS '+JSON.stringify([...eps].slice(0,60)));
+            console.log('###HITS '+scripts.filter(s=>/SendCode|Register|StartReg|CreateReg|registration/i.test(s.bd)).map(s=>s.u.slice(-30)).join(','));
+            console.log('###APIS '+JSON.stringify(apis.slice(-16)));
+          }catch(e){console.log('###ERR '+e.message.slice(0,200));}
+          await b.close();
+          JS
+          node po8.mjs 2>&1 | grep -E '^###' | head -30
