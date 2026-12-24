@@ -10,7 +10,7 @@ jobs:
       - name: reddit signup
         run: |
           cd /tmp
-          cat > rd2.mjs <<'JS'
+          cat > rd3.mjs <<'JS'
           import puppeteer from 'puppeteer-core';
           const sleep=ms=>new Promise(r=>setTimeout(r,ms));
           const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -20,42 +20,31 @@ jobs:
           await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
           await pg.goto('https://www.reddit.com/register/',{waitUntil:'networkidle2',timeout:70000});
           await sleep(5000);
-          // click the Email branch (not Phone, not Apple)
-          const clicked=await pg.evaluate(()=>{
-            const els=[...document.querySelectorAll('button,a,[role=button]')];
-            const em=els.find(x=>/^\s*Email\s*$/i.test(x.innerText||'')||/email/i.test(x.innerText||'')&&!/phone/i.test(x.innerText||''));
-            if(em){em.click();return 'clicked:'+(em.innerText||'').trim().slice(0,20);}
-            return 'opts:'+els.map(x=>(x.innerText||'').trim()).filter(Boolean).slice(0,10).join('|');});
-          console.log('###EMAILBRANCH '+clicked);
+          await pg.screenshot({path:'/tmp/rd3-1.png'}).catch(()=>{});
+          // dump all clickable elements with text + bbox
+          const els=await pg.evaluate(()=>[...document.querySelectorAll('button,a,[role=button],[role=tab],div[tabindex],span')].map(x=>{
+            const t=(x.innerText||'').trim();const r=x.getBoundingClientRect();
+            return t&&r.width>0&&r.height>0?t.slice(0,24)+'@'+Math.round(r.x+r.width/2)+','+Math.round(r.y+r.height/2):null;}).filter(Boolean).slice(0,25));
+          console.log('###ELS '+JSON.stringify(els));
+          // click element whose text is exactly Email
+          const cl=await pg.evaluate(()=>{
+            const all=[...document.querySelectorAll('*')];
+            const em=all.find(x=>{const t=(x.innerText||'').trim();return /^Email$/i.test(t)&&x.children.length===0;});
+            if(em){em.click();return 'clicked-leaf';}
+            const em2=all.find(x=>(x.innerText||'').trim()==='Email');
+            if(em2){em2.click();return 'clicked-any';}
+            return 'no-email-el';});
+          console.log('###CLICK '+cl);
           await sleep(4000);
-          console.log('###PAGE2 '+(await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,250))));
+          console.log('###PAGE3 '+(await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,220))));
           const ins=await pg.evaluate(()=>[...document.querySelectorAll('input')].map(i=>({n:i.name||i.id,t:i.type,ph:i.placeholder})).slice(0,10));
           console.log('###INPUTS '+JSON.stringify(ins).slice(0,350));
-          // fill email + password + username if present
-          const fill=await pg.evaluate(()=>{
-            const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
-            const out=[];
-            const em=document.querySelector('input[name=email],input[type=email],input[placeholder*=mail i],input#email');
-            if(em){set.call(em,'43tzs2n8ol@tanpony.com');em.dispatchEvent(new Event('input',{bubbles:true}));out.push('email');}
-            const un=document.querySelector('input[name=username],input[placeholder*=name i],input#username');
-            if(un){set.call(un,'VeraQuinnVQ');un.dispatchEvent(new Event('input',{bubbles:true}));out.push('username');}
-            const pw=document.querySelector('input[name=password],input[type=password]');
-            if(pw){set.call(pw,'Reddit!Pass2026x');pw.dispatchEvent(new Event('input',{bubbles:true}));out.push('password');}
-            return out.join('+')||'none';});
-          console.log('###FILL '+fill);
-          await sleep(2000);
-          const cap=await pg.evaluate(()=>({
-            recaptcha:!!document.querySelector('.g-recaptcha,iframe[src*=recaptcha]'),
-            hcaptcha:!!document.querySelector('.h-captcha,iframe[src*=hcaptcha]'),
-            turnstile:!!document.querySelector('.cf-turnstile,iframe[src*=challenges.cloudflare]'),
-            btns:[...document.querySelectorAll('button')].map(x=>(x.innerText||'').trim()).filter(Boolean).slice(0,8)}));
-          console.log('###CAP '+JSON.stringify(cap).slice(0,300));
-          await pg.screenshot({path:'/tmp/rd2.png'}).catch(()=>{});
+          await pg.screenshot({path:'/tmp/rd3-2.png'}).catch(()=>{});
           await b.close();
           JS
-          node rd2.mjs 2>&1 | grep -E '^###' | head -15
+          node rd3.mjs 2>&1 | grep -E '^###' | head -12
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rd2-shot
-          path: /tmp/rd2.png
+          name: rd3-shot
+          path: /tmp/rd3-*.png
