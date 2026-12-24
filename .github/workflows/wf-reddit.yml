@@ -6,13 +6,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: browser-actions/setup-chrome@v1
-        id: chrome
       - run: npm init -y && npm i puppeteer-core@23
       - name: reddit-probe
-        env:
-          CHROME_PATH: ${{ steps.chrome.outputs.CHROME_PATH }}
-          REDDIT_PW: ${{ secrets.REDDIT_PW }}
         run: |
+          # find chrome binary installed by setup-chrome
+          CHROME=$(find /opt/hostedtoolcache/setup-chrome -name chrome -type f 2>/dev/null | head -1)
+          echo "CHROME=$CHROME"
+          export CHROME_PATH="$CHROME"
           cat > probe.mjs <<'PROBE'
           import puppeteer from 'puppeteer-core';
           const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -30,13 +30,11 @@ jobs:
             return{url:location.href.slice(0,80),snippet:t.slice(0,300),inputs,iframes};
           });
           console.log('###PAGE '+JSON.stringify(st));
-          // if form present, fill email only (test domain acceptance)
           if(st.inputs.some(i=>i.type==='email'||i.name==='email')){
             await pg.evaluate(()=>{const e=document.querySelector('input[name="email"],input[type="email"]');if(e)e.focus();});
             await pg.keyboard.type('vera_quinn_vq@tutamail.com',{delay:60});
             await sleep(1000);
-            // blur to trigger validation
-            await pg.evaluate(()=>{document.querySelector('input[name="email"],input[type="email"]')?.blur();});
+            await pg.evaluate(()=>{document.querySelector('input[name="email"]')?.blur();});
             await sleep(3000);
             const val=await pg.evaluate(()=>{
               const t=document.body.innerText.replace(/\s+/g,' ');
@@ -45,21 +43,18 @@ jobs:
               return{email:e?.value,err,snippet:t.slice(0,250)};
             });
             console.log('###EMAIL_CHECK '+JSON.stringify(val));
-            // also fill username+password if available
-            const pw=process.env.REDDIT_PW||'test';
+            const pw=process.env.REDDIT_PW||'testpw123';
             await pg.evaluate(()=>{const u=document.querySelector('input[name="username"]');if(u)u.focus();});
             await pg.keyboard.type('vera_quinn_vq',{delay:60});
             await sleep(300);
             await pg.evaluate(()=>{const p=document.querySelector('input[type="password"]');if(p)p.focus();});
             await pg.keyboard.type(pw,{delay:60});
             await sleep(300);
-            // submit
             await pg.evaluate(()=>{const bs=[...document.querySelectorAll('button')].find(b=>/continue|next|sign up|register/i.test(b.innerText||'')&&!b.disabled);bs?.click();});
             await sleep(10000);
             const nxt=await pg.evaluate(()=>({url:location.href.slice(0,100),t:document.body.innerText.replace(/\s+/g,' ').slice(0,300)}));
             console.log('###SUBMIT '+JSON.stringify(nxt));
           }
-          // try captcha if present
           const cap=await pg.evaluate(()=>{
             const frames=[...document.querySelectorAll('iframe')];
             const anchor=frames.find(f=>/recaptcha/.test(f.src||''));
