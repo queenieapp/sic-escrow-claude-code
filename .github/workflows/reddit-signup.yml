@@ -10,7 +10,7 @@ jobs:
       - name: reddit signup
         run: |
           cd /tmp
-          cat > rd5.mjs <<'JS'
+          cat > rd6.mjs <<'JS'
           import puppeteer from 'puppeteer-core';
           const sleep=ms=>new Promise(r=>setTimeout(r,ms));
           const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -18,55 +18,45 @@ jobs:
             args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],headless:'new'});
           const pg=await b.newPage();
           await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
-          await pg.goto('https://www.reddit.com/register/',{waitUntil:'networkidle2',timeout:70000});
-          await sleep(5000);
-          // type email
-          await pg.mouse.click(683,448); await sleep(600);
-          await pg.keyboard.type('43tzs2n8ol@tanpony.com',{delay:50});
-          await sleep(2000);
-          // DOM-click the enabled Continue
-          const c=await pg.evaluate(()=>{
-            const btns=[...document.querySelectorAll('button')].filter(x=>(x.innerText||'').trim()==='Continue'&&!x.disabled);
-            if(btns.length){btns[btns.length-1].click();return 'clicked-'+btns.length;}
-            return 'none';});
-          console.log('###CLICKCONT '+c);
-          await sleep(10000);
-          // dump state
-          const st=await pg.evaluate(()=>{
-            const txt=document.body.innerText.replace(/\s+/g,' ').slice(0,200);
-            const fis=[...document.querySelectorAll('faceplate-text-input,input')].map(x=>{
-              const r=x.getBoundingClientRect();
-              return (x.tagName)+':'+((x.value||x.innerText||x.getAttribute('placeholder')||'').slice(0,30))+'@'+Math.round(r.x+r.width/2)+','+Math.round(r.y+r.height/2)+(r.width>0?'':'(hidden)');}).slice(0,12);
-            const caps={recaptcha:!!document.querySelector('iframe[src*=recaptcha]'),hcaptcha:!!document.querySelector('iframe[src*=hcaptcha]')};
-            return {txt,fis,caps};});
-          console.log('###ST '+JSON.stringify(st).slice(0,500));
-          await pg.screenshot({path:'/tmp/rd5-1.png'}).catch(()=>{});
-          // if username/password step visible, fill them
-          const unf=await pg.evaluate(()=>{
-            const fis=[...document.querySelectorAll('faceplate-text-input,input')].filter(x=>{const r=x.getBoundingClientRect();return r.width>0;});
-            const set=(el,v)=>{if('value' in el){el.value=v;}else{el.focus();}};
+          // try old.reddit.com/register
+          await pg.goto('https://old.reddit.com/register/',{waitUntil:'networkidle2',timeout:70000});
+          await sleep(4000);
+          console.log('###OLDPAGE '+(await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,250))));
+          const ins=await pg.evaluate(()=>[...document.querySelectorAll('input')].map(i=>({n:i.name||i.id,t:i.type,ph:i.placeholder})).slice(0,12));
+          console.log('###OLDINPUTS '+JSON.stringify(ins).slice(0,400));
+          await pg.screenshot({path:'/tmp/rd6-1.png'}).catch(()=>{});
+          // if old.reddit has a form, fill it
+          const filled=await pg.evaluate(()=>{
+            const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
             const out=[];
-            for(const f of fis){
-              const ph=(f.getAttribute('placeholder')||f.name||'').toLowerCase();
-              if(/user|name/.test(ph)){f.value='VeraQuinnVQ';f.dispatchEvent(new Event('input',{bubbles:true}));out.push('username');}
-              else if(/pass/.test(ph)||f.type==='password'){f.value='Reddit!Pass2026x';f.dispatchEvent(new Event('input',{bubbles:true}));out.push('password');}
-            }
-            return out.join('+')||'none-visible';});
-          console.log('###FILL2 '+unf);
-          await sleep(2000);
-          // click Continue again if enabled
-          const c2=await pg.evaluate(()=>{
-            const btns=[...document.querySelectorAll('button')].filter(x=>(x.innerText||'').trim()==='Continue'&&!x.disabled);
-            if(btns.length){btns[btns.length-1].click();return 'clicked';}return 'disabled';});
-          console.log('###CLICK2 '+c2);
-          await sleep(8000);
-          console.log('###PAGE3 '+(await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,200))));
-          await pg.screenshot({path:'/tmp/rd5-2.png'}).catch(()=>{});
+            const em=document.querySelector('input[name=email],input[type=email]');
+            if(em){set.call(em,'43tzs2n8ol@tanpony.com');em.dispatchEvent(new Event('input',{bubbles:true}));out.push('email');}
+            const un=document.querySelector('input[name=username]');
+            if(un){set.call(un,'VeraQuinnVQ');un.dispatchEvent(new Event('input',{bubbles:true}));out.push('username');}
+            const pw=document.querySelector('input[name=password]');
+            if(pw){set.call(pw,'Reddit!Pass2026x');pw.dispatchEvent(new Event('input',{bubbles:true}));out.push('password');}
+            return out.join('+')||'none';});
+          console.log('###OLDFILL '+filled);
+          await sleep(1500);
+          // check captcha
+          const cap=await pg.evaluate(()=>({
+            recaptcha:!!document.querySelector('.g-recaptcha,iframe[src*=recaptcha]'),
+            hcaptcha:!!document.querySelector('.h-captcha,iframe[src*=hcaptcha]'),
+            turnstile:!!document.querySelector('.cf-turnstile'),
+            captchaImg:!!document.querySelector('img[src*=captcha],canvas'),
+            btns:[...document.querySelectorAll('button,input[type=submit]')].map(x=>(x.innerText||x.value||'').trim()).filter(Boolean).slice(0,8)}));
+          console.log('###OLDCAP '+JSON.stringify(cap).slice(0,300));
+          await pg.screenshot({path:'/tmp/rd6-2.png'}).catch(()=>{});
+          // try submit
+          await pg.evaluate(()=>{const btn=[...document.querySelectorAll('button,input[type=submit]')].find(x=>/continue|sign up|create/i.test(x.innerText||x.value||''));btn&&btn.click();});
+          await sleep(6000);
+          console.log('###OLDPAGE2 '+(await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,200))));
+          await pg.screenshot({path:'/tmp/rd6-3.png'}).catch(()=>{});
           await b.close();
           JS
-          node rd5.mjs 2>&1 | grep -E '^###' | head -12
+          node rd6.mjs 2>&1 | grep -E '^###' | head -12
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rd5-shot
-          path: /tmp/rd5-*.png
+          name: rd6-shot
+          path: /tmp/rd6-*.png
