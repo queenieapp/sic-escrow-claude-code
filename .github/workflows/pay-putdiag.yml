@@ -1,0 +1,30 @@
+name: pay-putdiag
+on: workflow_dispatch
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: diag
+        env:
+          GT: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node -e '
+          const tok=process.env.GT;
+          const API="https://api.github.com/repos/queenieapp/sic-escrow-claude-code/contents/";
+          const H={"Authorization":"Bearer "+tok,"Accept":"application/vnd.github+json","User-Agent":"pd"};
+          (async()=>{
+            for(const sz of [1000,20000,40000,100000,300000]){
+              const b64=Buffer.alloc(sz,0x41).toString("base64");
+              let r;
+              try{
+                r=await fetch(API+"work/solve/diag/d"+sz+".txt",{method:"PUT",headers:{...H,"Content-Type":"application/json"},
+                  body:JSON.stringify({message:"d"+sz,content:b64,branch:"main"})});
+                const t=await r.text();
+                console.log("DIAG sz="+sz+" status="+r.status+" scopes="+(r.headers.get("x-oauth-scopes")||"")+" body="+t.slice(0,120));
+              }catch(e){console.log("DIAG sz="+sz+" EXC "+String(e).slice(0,120));}
+            }
+          })();
+          '
