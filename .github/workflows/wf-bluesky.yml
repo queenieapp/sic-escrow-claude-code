@@ -22,39 +22,33 @@ jobs:
           const pg=await b.newPage();
           await pg.setViewport({width:1366,height:900});
           await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});});
-          // try bluesky signup
-          await pg.goto('https://bsky.app/signup',{waitUntil:'domcontentloaded',timeout:60000});
-          await sleep(10000);
-          const st=await pg.evaluate(()=>({url:location.href.slice(0,80),t:document.body.innerText.replace(/\s+/g,' ').slice(0,400),inputs:[...document.querySelectorAll('input')].map(i=>({type:i.type,name:i.name,ph:i.placeholder,id:i.id})).slice(0,10),iframes:[...document.querySelectorAll('iframe')].map(f=>(f.src||'').slice(0,60)).slice(0,5)}));
-          console.log('###BSKY '+JSON.stringify(st));
-          // if there's a form, try filling
-          if(st.inputs.length>0){
-            const emailInp=st.inputs.find(i=>i.type==='email'||i.name?.match(/email/i));
-            if(emailInp){
-              console.log('###HAS_EMAIL_FIELD');
-              await pg.evaluate(()=>{const e=document.querySelector('input[type="email"]');if(e)e.focus();});
-              await pg.keyboard.type('vera_quinn_vq@tutamail.com',{delay:60});
-              await sleep(500);
-              // handle/password
-              await pg.evaluate(()=>{const u=document.querySelector('input[name*="handle" i],input[name*="user" i],input[type="text"]');if(u)u.focus();});
-              await pg.keyboard.type('veraquinn',{delay:60});
-              await sleep(500);
-              // password
-              await pg.evaluate(()=>{const p=document.querySelector('input[type="password"]');if(p)p.focus();});
-              await pg.keyboard.type(process.env.BSKY_PW||'placeholder12345',{delay:60});
-              await sleep(500);
-              // submit
-              await pg.evaluate(()=>{const bs=[...document.querySelectorAll('button')].find(b=>/sign up|create|next|continue/i.test(b.innerText||'')&&!b.disabled);bs?.click();});
-              await sleep(12000);
-              const after=await pg.evaluate(()=>({url:location.href.slice(0,80),t:document.body.innerText.replace(/\s+/g,' ').slice(0,400)}));
-              console.log('###AFTER '+JSON.stringify(after));
+          // try homepage
+          await pg.goto('https://bsky.app/',{waitUntil:'domcontentloaded',timeout:60000});
+          await sleep(8000);
+          const home=await pg.evaluate(()=>({url:location.href.slice(0,80),t:document.body.innerText.replace(/\s+/g,' ').slice(0,400),links:[...document.querySelectorAll('a')].map(a=>({text:(a.innerText||'').trim().slice(0,30),href:(a.href||'').slice(0,60)})).filter(l=>l.text).slice(0,15)}));
+          console.log('###HOME '+JSON.stringify(home));
+          // try /signup or /onboarding
+          for(const path of ['/onboarding','/signup','/get-started','/try']){
+            await pg.goto('https://bsky.app'+path,{waitUntil:'domcontentloaded',timeout:30000}).catch(()=>{});
+            await sleep(3000);
+            const p=await pg.evaluate(()=>({url:location.href.slice(0,80),t:document.body.innerText.replace(/\s+/g,' ').slice(0,200)}));
+            console.log('###PATH '+path+' '+JSON.stringify(p));
+            if(!/404|not found|error/i.test(p.t)&&p.url!=='chrome-error://chromewebdata/'){
+              // found a working path — check for form
+              const form=await pg.evaluate(()=>({inputs:[...document.querySelectorAll('input')].map(i=>({type:i.type,ph:i.placeholder,name:i.name})).slice(0,8),buttons:[...document.querySelectorAll('button')].map(b=>(b.innerText||'').trim().slice(0,30)).filter(Boolean).slice(0,8)}));
+              console.log('###FORM_AT '+path+' '+JSON.stringify(form));
+              break;
             }
           }
-          // also try the invite code page if redirected
-          if(/invite/.test(await pg.evaluate(()=>location.href))){
-            const inv=await pg.evaluate(()=>({t:document.body.innerText.replace(/\s+/g,' ').slice(0,300),inputs:[...document.querySelectorAll('input')].map(i=>({type:i.type,ph:i.placeholder})).slice(0,5)}));
-            console.log('###INVITE '+JSON.stringify(inv));
-          }
+          // also try the web API
+          const apiResult=await pg.evaluate(async()=>{
+            try{
+              const r=await fetch('https://bsky.app/x/startOnboarding');
+              const t=await r.text();
+              return{status:r.status,body:t.slice(0,200)};
+            }catch(e){return{err:e.message};}
+          });
+          console.log('###API '+JSON.stringify(apiResult));
           await pg.screenshot({path:'/tmp/bluesky-result.png'}).catch(()=>{});
           await b.close();
           PROBE
