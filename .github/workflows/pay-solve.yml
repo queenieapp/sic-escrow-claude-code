@@ -3,7 +3,7 @@ on: workflow_dispatch
 jobs:
   solve:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     permissions:
       contents: write
       actions: read
@@ -14,7 +14,7 @@ jobs:
         run: cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
       - name: solve
         env:
-          TAG: s9
+          TAG: s10
           GT: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd /tmp
