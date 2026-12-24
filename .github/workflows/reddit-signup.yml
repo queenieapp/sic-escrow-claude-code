@@ -10,7 +10,7 @@ jobs:
       - name: reddit signup
         run: |
           cd /tmp
-          cat > rd.mjs <<'JS'
+          cat > rd2.mjs <<'JS'
           import puppeteer from 'puppeteer-core';
           const sleep=ms=>new Promise(r=>setTimeout(r,ms));
           const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -18,47 +18,44 @@ jobs:
             args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],headless:'new'});
           const pg=await b.newPage();
           await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
-          const api=[];
-          pg.on('response',async r=>{const u=r.url();
-            if(/reddit\.com|recaptcha|captcha/i.test(u)&&!/\.js|\.css|\.png|\.jpg|\.svg|\.woff/.test(u)){
-              let bd='';try{bd=await r.text();}catch(e){}
-              api.push(r.status()+' '+u.replace(/https?:\/\/[^/]+/,'').slice(0,55)+' => '+bd.replace(/\s+/g,' ').slice(0,140));}});
           await pg.goto('https://www.reddit.com/register/',{waitUntil:'networkidle2',timeout:70000});
           await sleep(5000);
-          console.log('###PAGE '+(await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,250))));
-          // dump inputs
-          const ins=await pg.evaluate(()=>[...document.querySelectorAll('input')].map(i=>({n:i.name||i.id,t:i.type,ph:i.placeholder})).slice(0,12));
-          console.log('###INPUTS '+JSON.stringify(ins).slice(0,400));
-          // fill email
+          // click the Email branch (not Phone, not Apple)
+          const clicked=await pg.evaluate(()=>{
+            const els=[...document.querySelectorAll('button,a,[role=button]')];
+            const em=els.find(x=>/^\s*Email\s*$/i.test(x.innerText||'')||/email/i.test(x.innerText||'')&&!/phone/i.test(x.innerText||''));
+            if(em){em.click();return 'clicked:'+(em.innerText||'').trim().slice(0,20);}
+            return 'opts:'+els.map(x=>(x.innerText||'').trim()).filter(Boolean).slice(0,10).join('|');});
+          console.log('###EMAILBRANCH '+clicked);
+          await sleep(4000);
+          console.log('###PAGE2 '+(await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,250))));
+          const ins=await pg.evaluate(()=>[...document.querySelectorAll('input')].map(i=>({n:i.name||i.id,t:i.type,ph:i.placeholder})).slice(0,10));
+          console.log('###INPUTS '+JSON.stringify(ins).slice(0,350));
+          // fill email + password + username if present
           const fill=await pg.evaluate(()=>{
             const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+            const out=[];
             const em=document.querySelector('input[name=email],input[type=email],input[placeholder*=mail i],input#email');
-            if(em){set.call(em,'43tzs2n8ol@tanpony.com');em.dispatchEvent(new Event('input',{bubbles:true}));em.dispatchEvent(new Event('change',{bubbles:true}));}
+            if(em){set.call(em,'43tzs2n8ol@tanpony.com');em.dispatchEvent(new Event('input',{bubbles:true}));out.push('email');}
+            const un=document.querySelector('input[name=username],input[placeholder*=name i],input#username');
+            if(un){set.call(un,'VeraQuinnVQ');un.dispatchEvent(new Event('input',{bubbles:true}));out.push('username');}
             const pw=document.querySelector('input[name=password],input[type=password]');
-            if(pw){set.call(pw,'Reddit!Pass2026x');pw.dispatchEvent(new Event('input',{bubbles:true}));pw.dispatchEvent(new Event('change',{bubbles:true}));}
-            return em?'em+pw':(em?'em-only':'none');});
+            if(pw){set.call(pw,'Reddit!Pass2026x');pw.dispatchEvent(new Event('input',{bubbles:true}));out.push('password');}
+            return out.join('+')||'none';});
           console.log('###FILL '+fill);
-          await sleep(2500);
-          // check captcha presence
+          await sleep(2000);
           const cap=await pg.evaluate(()=>({
-            recaptcha:!!document.querySelector('.g-recaptcha,iframe[src*=recaptcha],[class*=grecaptcha]'),
+            recaptcha:!!document.querySelector('.g-recaptcha,iframe[src*=recaptcha]'),
             hcaptcha:!!document.querySelector('.h-captcha,iframe[src*=hcaptcha]'),
             turnstile:!!document.querySelector('.cf-turnstile,iframe[src*=challenges.cloudflare]'),
             btns:[...document.querySelectorAll('button')].map(x=>(x.innerText||'').trim()).filter(Boolean).slice(0,8)}));
           console.log('###CAP '+JSON.stringify(cap).slice(0,300));
-          await pg.screenshot({path:'/tmp/rd-1.png'}).catch(()=>{});
-          // try clicking continue/next
-          await pg.evaluate(()=>{const btn=[...document.querySelectorAll('button')].find(x=>/continue|next|sign up|agree/i.test(x.innerText||''));btn&&btn.click();});
-          await sleep(5000);
-          console.log('###PAGE2 '+(await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,200))));
-          await pg.screenshot({path:'/tmp/rd-2.png'}).catch(()=>{});
-          console.log('###APIS('+api.length+')');
-          for(const a of api)console.log('  '+a);
+          await pg.screenshot({path:'/tmp/rd2.png'}).catch(()=>{});
           await b.close();
           JS
-          node rd.mjs 2>&1 | grep -E '^###|^  ' | head -30
+          node rd2.mjs 2>&1 | grep -E '^###' | head -15
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rd-shot
-          path: /tmp/rd-*.png
+          name: rd2-shot
+          path: /tmp/rd2.png
