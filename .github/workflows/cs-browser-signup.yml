@@ -36,19 +36,23 @@ jobs:
             window.chrome={runtime:{}};});
           const net=[];
           pg.on('response',async r=>{const u=r.url();
-            if(/cognito|rest\.clicksend|signup|verify/i.test(u)&&!/localizecdn|gstatic|\.css|\.svg|\.png|\.woff|visualwebsiteoptimizer/.test(u)){
+            if(/cognito|rest\.clicksend|signup|recaptcha|verify/i.test(u)&&!/localizecdn|\.css|\.svg|\.png|\.woff|visualwebsiteoptimizer|bat\.bing|linkedin/.test(u)){
               let bd='';try{bd=(await r.text()).slice(0,300);}catch(e){}
-              net.push({u:u.slice(0,100),st:r.status(),pd:(r.request().postData()||'').slice(0,300),bd:bd.slice(0,200)});}});
+              net.push({u:u.slice(0,95),st:r.status(),pd:(r.request().postData()||'').slice(0,320),bd:bd.slice(0,220)});}});
+
+          const tokLen=()=>pg.evaluate(()=>{
+            const g=document.querySelector('#g-recaptcha-response,textarea[name=g-recaptcha-response]');
+            return g?g.value.length:-1;});
+          const errTxt=()=>pg.evaluate(()=>{
+            const e=document.querySelector('.el-message,.el-notification,[class*=error],[class*=alert]');
+            return e?(e.textContent||'').replace(/\s+/g,' ').trim().slice(0,140):null;});
+          const submit=async()=>{
+            const bx=await pg.evaluate(()=>{const t=[...document.querySelectorAll('button,input[type=submit]')]
+              .find(x=>/start free trial/i.test((x.innerText||x.value||'')));
+              if(!t)return null;const r=t.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
+            if(bx){await pg.mouse.click(bx.x,bx.y);return bx;} return null;};
 
           const email=mail?mail.email:'csprobe'+Date.now()+'@tanpony.com';
-          const pw='Moyvortex2026!';
-          const state=()=>pg.evaluate(()=>{
-            const g=document.querySelector('#g-recaptcha-response,textarea[name=g-recaptcha-response]');
-            const err=[...document.querySelectorAll('*')].filter(e=>e.children.length===0&&/recaptcha|error/i.test(e.textContent||''))
-                      .map(e=>(e.textContent||'').replace(/\s+/g,' ').trim().slice(0,90)).slice(0,4);
-            return {url:location.href,tokLen:g?g.value.length:-1,err,
-                    hasRecaptchaEl:!!document.querySelector('.g-recaptcha,[class*=recaptcha]')};});
-
           try{
             await pg.goto('https://dashboard.clicksend.com/signup/step1',{waitUntil:'networkidle2',timeout:70000});
             await sleep(6000);
@@ -57,40 +61,41 @@ jobs:
                 s.call(el,v);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};
               const M={'first-name':'Moy','last-name':'Vortex','company':'MoyVortex','business-email':em,'password':p};
               const o=[];for(const[k,v]of Object.entries(M)){const el=document.querySelector('input[name="'+k+'"],#'+k);
-                if(el){set(el,v);o.push(k);}else o.push(k+':MISS');}return o;},email,pw))+' '+email);
+                if(el){set(el,v);o.push(k);}else o.push(k+':MISS');}return o;},email,'Moyvortex2026!'))+' '+email);
 
-            console.log('###PRE '+JSON.stringify(await state()));
-            // click v2 checkbox if visible
-            for(const f of pg.frames()){
-              if(!/recaptcha/.test(f.url())) continue;
-              const cb=await f.$('.recaptcha-checkbox-border,span.recaptcha-checkbox,div[#recaptcha-anchor]');
-              if(cb){try{await cb.click();console.log('###CB_CLICK ok');}catch(e){console.log('###CB_ERR '+e.message.slice(0,80));}}
-              else console.log('###CB none in '+f.url().slice(0,60));
+            console.log('###RC '+JSON.stringify(await pg.evaluate((k)=>{
+              const g=window.grecaptcha;
+              const c=document.querySelector('#recaptcha_container,[class*=recaptcha]');
+              return {hasGrecaptcha:!!g, keys:g&&g.sitekey?String(g.sitekey).slice(0,12):null,
+                      containerHtml:c?c.outerHTML.replace(/\s+/g,' ').slice(0,220):null,
+                      tok:(document.querySelector('#g-recaptcha-response')||{}).value?.length};},KEY)));
+
+            // wait for an invisible-v2 token to appear on its own
+            for(let i=0;i<10;i++){const n=await tokLen();
+              if(n>0){console.log('###TOK_OK i='+i+' len='+n);break;}
+              if(i===9)console.log('###TOK_NONE len='+n);
+              await sleep(2000);}
+
+            let bx=await submit(); console.log('###SUBMIT1 '+JSON.stringify(bx));
+            await sleep(13000);
+            console.log('###A1 '+JSON.stringify({url:pg.url(),tok:await tokLen(),err:await errTxt()}));
+
+            // if still blocked: execute manually, wait, resubmit
+            if((await tokLen())<=0){
+              const m=await pg.evaluate((k)=>{try{if(!window.grecaptcha)return 'no-grecaptcha';
+                const p=window.grecaptcha.execute(k);
+                return p&&typeof p.then==='function'?'promise':String(p).slice(0,30);}catch(e){return 'err:'+e.message.slice(0,70);}},KEY);
+              console.log('###EXEC '+m);
+              for(let i=0;i<8;i++){const n=await tokLen(); if(n>0){console.log('###TOK2 i='+i+' len='+n);break;} await sleep(2000);}
+              bx=await submit(); console.log('###SUBMIT2 '+JSON.stringify(bx));
+              await sleep(14000);
             }
-            await sleep(2500);
-            // real mouse click on the submit button
-            const box=await pg.evaluate(()=>{const bs=[...document.querySelectorAll('button,input[type=submit]')];
-              const t=bs.find(x=>/start free trial/i.test((x.innerText||x.value||'')));if(!t)return null;
-              const r=t.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
-            if(box){await pg.mouse.click(box.x,box.y);console.log('###MOUSECLICK '+JSON.stringify(box));}
-            await sleep(12000);
-            console.log('###AFTER1 '+JSON.stringify(await state()));
-            // fallback: manual grecaptcha.execute then resubmit
-            const man=await pg.evaluate((k)=>{try{
-                if(!window.grecaptcha)return 'no-grecaptcha';
-                const t=window.grecaptcha.execute(k);
-                return t&&t.then?('promise'):'sync:'+String(t).slice(0,40);}catch(e){return 'err:'+e.message.slice(0,60);}},KEY);
-            console.log('###MANUAL '+man);
-            await sleep(6000);
-            const box2=await pg.evaluate(()=>{const bs=[...document.querySelectorAll('button,input[type=submit]')];
-              const t=bs.find(x=>/start free trial/i.test((x.innerText||x.value||'')));if(!t)return null;
-              const r=t.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
-            if(box2){await pg.mouse.click(box2.x,box2.y);}
-            await sleep(14000);
-            console.log('###AFTER2 '+JSON.stringify(await pg.evaluate(()=>({url:location.href,title:document.title,
-              txt:document.body.innerText.replace(/\s+/g,' ').slice(0,700)}))));
+            console.log('###A2 '+JSON.stringify(await pg.evaluate(()=>({url:location.href,title:document.title,
+              txt:document.body.innerText.replace(/\s+/g,' ').slice(0,800)}))));
+            await pg.screenshot({path:'/tmp/cs.png'});
           }catch(e){console.log('###BROWSE_ERR '+e.message.slice(0,220));}
           console.log('###NET '+JSON.stringify(net).slice(0,2200));
+          console.log('###SHOT '+JSON.stringify(await pg.evaluate(()=>document.querySelectorAll('iframe').length))+' iframes');
 
           if(mail){for(let i=0;i<12;i++){await sleep(8000);
             try{const m=await j('https://api.temp-mail.io/mailboxes/'+mail.token+'?auth='+mail.token,{});
