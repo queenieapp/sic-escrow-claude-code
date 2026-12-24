@@ -1,0 +1,66 @@
+name: bluesky-signup
+on: workflow_dispatch
+jobs:
+  signup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: browser-actions/setup-chrome@v1
+      - run: npm init -y && npm i puppeteer-core@23
+      - name: bluesky-probe
+        env:
+          BSKY_PW: ${{ secrets.BSKY_PW }}
+        run: |
+          CHROME=$(find /opt/hostedtoolcache/setup-chrome -name chrome -type f 2>/dev/null | head -1)
+          export CHROME_PATH="$CHROME"
+          cat > probe.mjs <<'PROBE'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const b=await puppeteer.launch({executablePath:process.env.CHROME_PATH,
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],
+            headless:'new'});
+          const pg=await b.newPage();
+          await pg.setViewport({width:1366,height:900});
+          await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});});
+          // try bluesky signup
+          await pg.goto('https://bsky.app/signup',{waitUntil:'domcontentloaded',timeout:60000});
+          await sleep(10000);
+          const st=await pg.evaluate(()=>({url:location.href.slice(0,80),t:document.body.innerText.replace(/\s+/g,' ').slice(0,400),inputs:[...document.querySelectorAll('input')].map(i=>({type:i.type,name:i.name,ph:i.placeholder,id:i.id})).slice(0,10),iframes:[...document.querySelectorAll('iframe')].map(f=>(f.src||'').slice(0,60)).slice(0,5)}));
+          console.log('###BSKY '+JSON.stringify(st));
+          // if there's a form, try filling
+          if(st.inputs.length>0){
+            const emailInp=st.inputs.find(i=>i.type==='email'||i.name?.match(/email/i));
+            if(emailInp){
+              console.log('###HAS_EMAIL_FIELD');
+              await pg.evaluate(()=>{const e=document.querySelector('input[type="email"]');if(e)e.focus();});
+              await pg.keyboard.type('vera_quinn_vq@tutamail.com',{delay:60});
+              await sleep(500);
+              // handle/password
+              await pg.evaluate(()=>{const u=document.querySelector('input[name*="handle" i],input[name*="user" i],input[type="text"]');if(u)u.focus();});
+              await pg.keyboard.type('veraquinn',{delay:60});
+              await sleep(500);
+              // password
+              await pg.evaluate(()=>{const p=document.querySelector('input[type="password"]');if(p)p.focus();});
+              await pg.keyboard.type(process.env.BSKY_PW||'placeholder12345',{delay:60});
+              await sleep(500);
+              // submit
+              await pg.evaluate(()=>{const bs=[...document.querySelectorAll('button')].find(b=>/sign up|create|next|continue/i.test(b.innerText||'')&&!b.disabled);bs?.click();});
+              await sleep(12000);
+              const after=await pg.evaluate(()=>({url:location.href.slice(0,80),t:document.body.innerText.replace(/\s+/g,' ').slice(0,400)}));
+              console.log('###AFTER '+JSON.stringify(after));
+            }
+          }
+          // also try the invite code page if redirected
+          if(/invite/.test(await pg.evaluate(()=>location.href))){
+            const inv=await pg.evaluate(()=>({t:document.body.innerText.replace(/\s+/g,' ').slice(0,300),inputs:[...document.querySelectorAll('input')].map(i=>({type:i.type,ph:i.placeholder})).slice(0,5)}));
+            console.log('###INVITE '+JSON.stringify(inv));
+          }
+          await pg.screenshot({path:'/tmp/bluesky-result.png'}).catch(()=>{});
+          await b.close();
+          PROBE
+          node probe.mjs 2>&1 | head -30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bluesky-shot
+          path: /tmp/bluesky-result.png
