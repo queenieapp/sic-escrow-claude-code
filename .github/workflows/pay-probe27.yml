@@ -1,0 +1,53 @@
+name: pay-probe27
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: deps
+        run: cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
+      - name: full flow
+        run: |
+          cd /tmp
+          cat > po27.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          const api=[];
+          pg.on('response',async r=>{const u=r.url();
+            if(/quickregistrationapi|gw-botguardapi/.test(u)){let bd='';try{bd=await r.text();}catch(e){}
+              api.push(r.status()+' '+u.replace(/.*quickregistrationapi/,'qr').slice(0,40)+' => '+bd.replace(/\s+/g,' ').slice(0,150));}});
+          await pg.goto('https://app.payoneer.com/reg?BusinessLine=8&langid=1&pid=gw6R773uKzs30CZaFIaq9A%3D%3D',{waitUntil:'networkidle2',timeout:70000});
+          await sleep(6000);
+          await pg.evaluate(()=>{const inp=document.querySelector('input[type=email]');
+            const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+            set.call(inp,'po27probe@tanpony.com');inp.dispatchEvent(new Event('input',{bubbles:true}));});
+          await sleep(800);
+          await pg.evaluate(()=>{const btn=document.querySelector('button[type=submit]');btn&&btn.click();});
+          console.log('###CLICKED, waiting for PoW...');
+          // poll page state every 3s for 30s
+          for(let i=0;i<10;i++){
+            await sleep(3000);
+            const st=await pg.evaluate(()=>{
+              const t=document.body.innerText.replace(/\s+/g,' ');
+              const ar=document.querySelector('iframe[src*=dha4fs],iframe[src*=funcaptcha]');
+              const arSize=ar?Math.round(ar.getBoundingClientRect().width)+'x'+Math.round(ar.getBoundingClientRect().height):'none';
+              return {txt:t.slice(0,120),ar:arSize};});
+            console.log('###T'+i+' ar='+st.ar+' | '+st.txt);
+            if(/business info|first name|last name|country|verify|code/i.test(st.txt)&&!/business email/i.test(st.txt)){console.log('###ADVANCED');break;}
+          }
+          await pg.screenshot({path:'/tmp/po27.png'});
+          console.log('###APIS('+api.length+')');
+          for(const a of api)console.log('  '+a);
+          await b.close();
+          JS
+          node po27.mjs 2>&1 | grep -E '^###|^  ' | head -45
+      - uses: actions/upload-artifact@v4
+        with:
+          name: po27-shot
+          path: /tmp/po27.png
