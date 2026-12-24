@@ -1,0 +1,106 @@
+name: cs-browser-signup
+on: workflow_dispatch
+jobs:
+  signup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: clicksend browser signup
+        run: |
+          cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
+          cat > t.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep = ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+          // ---- 1. fresh temp mailbox ----
+          async function j(u,o){const r=await fetch(u,o);return {s:r.status,j:await r.json().catch(()=>null)};}
+          let mail=null;
+          try{
+            const d=await j('https://api.internal.temp-mail.io/api/v3/domains',{});
+            const doms=(d.j&&d.j.domains?d.j.domains:[]).filter(x=>!/ooynib|euploading/.test(x));
+            const pick=(doms.find(x=>/tanpony|olipii/.test(x))||doms[0]);
+            const n=await j('https://api.internal.temp-mail.io/api/v3/email/new',{
+              method:'POST',headers:{'Content-Type':'application/json'},
+              body:JSON.stringify(pick?{domain:pick}:{})});
+            if(n.j&&n.j.email) mail={email:n.j.email,token:n.j.token,domain:pick};
+            console.log('###MAIL '+JSON.stringify({s:n.s,domain:pick,ndoms:doms.length,email:n.j&&n.j.email}));
+          }catch(e){console.log('###MAIL_ERR '+e.message.slice(0,120));}
+
+          // ---- 2. browser signup ----
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          const net=[];
+          pg.on('response',async r=>{
+            const u=r.url();
+            if(/cognito|rest\.clicksend|signup|account/i.test(u)){
+              let body='';try{body=(await r.text()).slice(0,400);}catch(e){}
+              net.push({u:u.slice(0,120),st:r.status(),pd:(r.request().postData()||'').slice(0,300),body});
+            }
+          });
+          pg.on('requestfailed',r=>console.log('###REQFAIL '+r.url().slice(0,100)+' '+(r.failure()||{}).errorText));
+
+          const email = mail? mail.email : 'csprobe'+Date.now()+'@ooynib.com';
+          const pw = 'Moyvortex2026!';
+          try{
+            await pg.goto('https://www.clicksend.com/signup/',{waitUntil:'networkidle2',timeout:70000});
+            await sleep(5000);
+            console.log('###PAGE '+JSON.stringify({final:pg.url(),title:await pg.title()}));
+            const info=await pg.evaluate(()=>[...document.querySelectorAll('input')].map(i=>({
+              n:i.name,t:i.type,ph:i.placeholder,id:i.id,
+              lab:(i.labels&&i.labels[0]?i.labels[0].innerText:'').slice(0,40)})).slice(0,16));
+            console.log('###INPUTS '+JSON.stringify(info));
+            const filled=await pg.evaluate((em,pw)=>{
+              const set=(el,v)=>{const s=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+                s.call(el,v);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};
+              const out=[];
+              for(const i of document.querySelectorAll('input')){
+                const h=((i.name||'')+' '+(i.placeholder||'')+' '+(i.id||'')+' '+((i.labels&&i.labels[0])?i.labels[0].innerText:'')).toLowerCase();
+                let v=null;
+                if(/first/.test(h)) v='Moy';
+                else if(/last/.test(h)) v='Vortex';
+                else if(/company|business name/.test(h)) v='MoyVortex';
+                else if(/mail|email/.test(h)) v=em;
+                else if(/pass/.test(h)) v=pw;
+                if(v&&i.type!=='hidden'){set(i,v);out.push(h.slice(0,30)+'='+v);}
+              }
+              return out;
+            },email,pw);
+            console.log('###FILLED '+JSON.stringify(filled));
+            await sleep(1200);
+            const btn=await pg.evaluate(()=>{
+              const bs=[...document.querySelectorAll('button,a,input[type=submit]')];
+              const t=bs.find(x=>/start free trial|free trial|sign up|create account|get started/i.test(x.innerText||x.value||''));
+              if(t){t.click();return (t.innerText||t.value||'').slice(0,50);} return null;});
+            console.log('###CLICKED '+JSON.stringify(btn));
+            await sleep(9000);
+            const after=await pg.evaluate(()=>({url:location.href,title:document.title,
+              txt:document.body.innerText.replace(/\s+/g,' ').slice(0,700)}));
+            console.log('###AFTER '+JSON.stringify(after));
+          }catch(e){console.log('###BROWSE_ERR '+e.message.slice(0,200));}
+          console.log('###NET '+JSON.stringify(net).slice(0,2500));
+
+          // ---- 3. poll for the verification mail ----
+          if(mail){
+            for(let i=0;i<12;i++){
+              await sleep(8000);
+              try{
+                const m=await j('https://api.internal.temp-mail.io/api/v3/email/'+mail.email+'/messages',{});
+                const msgs=(m.j&&m.j.messages)||[];
+                console.log('###POLL'+i+' n='+msgs.length+' '+JSON.stringify(msgs.map(x=>({f:x.from_name,s:(x.subject||'').slice(0,60)}))));
+                if(msgs.length){
+                  const d=await j('https://api.internal.temp-mail.io/api/v3/message/'+msgs[0].id,{});
+                  const txt=((d.j&&(d.j.body_text||d.j.body_html))||'').replace(/\s+/g,' ');
+                  const codes=txt.match(/\b\d{4,8}\b/g)||[];
+                  const link=(txt.match(/https?:\/\/[^\s"'<>]+/g)||[]).slice(0,6);
+                  console.log('###BODY codes='+JSON.stringify(codes.slice(0,8))+' links='+JSON.stringify(link));
+                  break;
+                }
+              }catch(e){console.log('###POLL_ERR '+e.message.slice(0,100));}
+            }
+          }
+          await b.close();
+          JS
+          node t.mjs 2>&1 | grep -E '^###' | head -40
