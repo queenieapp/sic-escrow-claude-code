@@ -1,0 +1,61 @@
+name: pay-probe34
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: deps
+        run: cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
+      - name: repeated click
+        run: |
+          cd /tmp
+          cat > po34.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          await pg.goto('https://app.payoneer.com/reg?BusinessLine=8&langid=1&pid=gw6R773uKzs30CZaFIaq9A%3D%3D',{waitUntil:'networkidle2',timeout:70000});
+          await sleep(6000);
+          await pg.evaluate(()=>{const inp=document.querySelector('input[type=email]');
+            const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+            set.call(inp,'po34probe@tanpony.com');inp.dispatchEvent(new Event('input',{bubbles:true}));});
+          await sleep(800);
+          await pg.evaluate(()=>{const btn=document.querySelector('button[type=submit]');btn&&btn.click();});
+          await sleep(6000);
+          // click Start Puzzle, then every 10s re-click + screenshot at 20s/60s
+          await pg.mouse.click(683,513);
+          console.log('###C1');
+          await sleep(10000);
+          await pg.screenshot({path:'/tmp/po34-10s.png'}).catch(()=>{});
+          await pg.mouse.click(683,513);
+          console.log('###C2');
+          await sleep(20000);
+          await pg.screenshot({path:'/tmp/po34-30s.png'}).catch(()=>{});
+          // dump pow frame DOM
+          for(const f of pg.frames()){
+            if(/pow\/2\.5/.test(f.url())){
+              try{const h=await f.evaluate(()=>document.body.innerHTML.replace(/\s+/g,' ').slice(0,300));
+                console.log('###POWDOM '+h);}catch(e){console.log('###POWERR '+String(e).slice(0,60));}
+            }
+          }
+          await sleep(30000);
+          await pg.mouse.click(683,513);
+          console.log('###C3');
+          await sleep(40000);
+          await pg.screenshot({path:'/tmp/po34-100s.png'}).catch(()=>{});
+          let st='';try{st=await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,100));}catch(e){}
+          console.log('###FINAL '+st);
+          const adv=/first name|last name|business|country|entity|individual|verify|code|sent|password/i.test(st)&&!/business email/i.test(st);
+          console.log('###ADV '+adv);
+          await b.close();
+          JS
+          node po34.mjs 2>&1 | grep -E '^###' | head -20
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: po34-shot
+          path: /tmp/po34-*.png
