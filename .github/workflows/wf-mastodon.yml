@@ -8,6 +8,8 @@ jobs:
       - uses: browser-actions/setup-chrome@v1
       - run: npm init -y && npm i puppeteer-core@23
       - name: mastodon-signup
+        env:
+          MASTODON_PW: ${{ secrets.MASTODON_PW }}
         run: |
           CHROME=$(find /opt/hostedtoolcache/setup-chrome -name chrome -type f 2>/dev/null | head -1)
           export CHROME_PATH="$CHROME"
@@ -22,73 +24,62 @@ jobs:
           await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});});
           await pg.goto('https://mastodon.social/auth/sign_up',{waitUntil:'domcontentloaded',timeout:60000});
           await sleep(8000);
-          // STEP 1: Accept rules — click the continue/accept button
-          const step1=await pg.evaluate(()=>{
-            const t=document.body.innerText.replace(/\s+/g,' ').slice(0,200);
-            // find buttons/links
-            const btns=[...document.querySelectorAll('button,a')].map(b=>({tag:b.tagName,text:(b.innerText||'').trim().slice(0,40),href:(b.href||'').slice(0,60)})).filter(b=>b.text);
-            return{t,btns:btns.slice(0,15)};
-          });
-          console.log('###STEP1 '+JSON.stringify(step1));
-          // click "Accept rules" or similar
-          await pg.evaluate(()=>{
-            const bs=[...document.querySelectorAll('button,a')].find(b=>/accept|rules|continue|next|agree/i.test(b.innerText||''));
-            bs?.click();
-          });
+          // STEP 1: Accept rules
+          await pg.evaluate(()=>{const bs=[...document.querySelectorAll('button')].find(b=>/^accept$/i.test((b.innerText||'').trim()));bs?.click();});
           await sleep(5000);
-          // STEP 2: Your details
+          // STEP 2: Your details — use IDs from the log
           const step2=await pg.evaluate(()=>{
-            const t=document.body.innerText.replace(/\s+/g,' ').slice(0,300);
-            const inputs=[...document.querySelectorAll('input')].map(i=>({type:i.type,name:i.name,ph:i.placeholder,id:i.id})).slice(0,10);
-            return{url:location.href.slice(0,80),t,inputs};
+            const inputs=[...document.querySelectorAll('input')].map(i=>({type:i.type,name:i.name,id:i.id})).slice(0,12);
+            return{url:location.href.slice(0,80),inputs};
           });
           console.log('###STEP2 '+JSON.stringify(step2));
-          // fill username, email, password
-          if(step2.inputs.length>1){
-            // username
-            const userInp=step2.inputs.find(i=>i.name==='user[username]'||i.name==='username'||i.type==='text');
-            if(userInp){
-              await pg.evaluate(()=>{const u=document.querySelector('input[name="user[username]"],input[name="username"],input[type="text"]');if(u)u.focus();});
-              await pg.keyboard.type('vera_quinn_vq',{delay:60});
-              await sleep(500);
-            }
-            // email
-            const emailInp=step2.inputs.find(i=>i.type==='email'||i.name==='user[email]');
-            if(emailInp){
-              await pg.evaluate(()=>{const e=document.querySelector('input[type="email"],input[name="user[email]"]');if(e)e.focus();});
-              await pg.keyboard.type('vera_quinn_vq@tutamail.com',{delay:60});
-              await sleep(500);
-            }
-            // password
-            await pg.evaluate(()=>{const p=document.querySelector('input[type="password"]');if(p)p.focus();});
-            await pg.keyboard.type('Vq2026Mast!',{delay:60});
-            await sleep(500);
-            // confirm password if exists
-            const pwds=step2.inputs.filter(i=>i.type==='password');
-            if(pwds.length>1){
-              await pg.evaluate(()=>{const p=[...document.querySelectorAll('input[type="password"]')];if(p[1])p[1].focus();});
-              await pg.keyboard.type('Vq2026Mast!',{delay:60});
-              await sleep(500);
-            }
-            // locale/timezone if selects
-            const selects=await pg.evaluate(()=>[...document.querySelectorAll('select')].map(s=>({name:s.name,id:s.id})));
-            console.log('###SELECTS '+JSON.stringify(selects));
-            // check terms checkbox
-            await pg.evaluate(()=>{const cb=document.querySelector('input[type="checkbox"]');if(cb)cb.click();});
-            await sleep(500);
-            // submit
-            const chk=await pg.evaluate(()=>{
-              const u=document.querySelector('input[name="user[username]"],input[name="username"]');
-              const e=document.querySelector('input[type="email"],input[name="user[email]"]');
-              const p=document.querySelector('input[type="password"]');
-              return{user:u?.value,email:e?.value,pwLen:p?.value?.length};
-            });
-            console.log('###FORM_FILLED '+JSON.stringify(chk));
-            await pg.evaluate(()=>{const bs=[...document.querySelectorAll('button,input[type="submit"]')].find(b=>/sign up|register|create|next|continue/i.test(b.innerText||b.value||'')&&!b.disabled);bs?.click();});
-            await sleep(12000);
-            const after=await pg.evaluate(()=>({url:location.href.slice(0,80),t:document.body.innerText.replace(/\s+/g,' ').slice(0,400)}));
-            console.log('###AFTER_SUBMIT '+JSON.stringify(after));
-          }
+          // fill by ID
+          await pg.evaluate(()=>{const u=document.getElementById('user_account_attributes_username');if(u){u.focus();u.value='';}});
+          await pg.keyboard.type('vera_quinn_vq',{delay:60});
+          await sleep(500);
+          await pg.evaluate(()=>{const e=document.getElementById('user_email');if(e){e.focus();e.value='';}});
+          await pg.keyboard.type('vera_quinn_vq@tutamail.com',{delay:60});
+          await sleep(500);
+          await pg.evaluate(()=>{const p=document.getElementById('user_password');if(p){p.focus();p.value='';}});
+          await pg.keyboard.type(process.env.MASTODON_PW||'pw123',{delay:60});
+          await sleep(500);
+          await pg.evaluate(()=>{const p=document.getElementById('user_password_confirmation');if(p){p.focus();p.value='';}});
+          await pg.keyboard.type(process.env.MASTODON_PW||'pw123',{delay:60});
+          await sleep(500);
+          // honeypot: leave user[confirm_password] EMPTY
+          // birthday
+          await pg.evaluate(()=>{const y=document.getElementById('user_date_of_birth_1i');if(y){y.focus();y.value='';}});
+          await pg.keyboard.type('1990',{delay:60});
+          await sleep(300);
+          await pg.evaluate(()=>{const m=document.getElementById('user_date_of_birth_2i');if(m){m.focus();m.value='';}});
+          await pg.keyboard.type('06',{delay:60});
+          await sleep(300);
+          await pg.evaluate(()=>{const d=document.getElementById('user_date_of_birth_3i');if(d){d.focus();d.value='';}});
+          await pg.keyboard.type('15',{delay:60});
+          await sleep(500);
+          // verify
+          const chk=await pg.evaluate(()=>{
+            const u=document.getElementById('user_account_attributes_username');
+            const e=document.getElementById('user_email');
+            const p=document.getElementById('user_password');
+            const pc=document.getElementById('user_password_confirmation');
+            const y=document.getElementById('user_date_of_birth_1i');
+            const mo=document.getElementById('user_date_of_birth_2i');
+            const d=document.getElementById('user_date_of_birth_3i');
+            return{user:u?.value,email:e?.value,pwLen:p?.value?.length,pwConfLen:pc?.value?.length,bday:y?.value+'/'+mo?.value+'/'+d?.value};
+          });
+          console.log('###FORM_CHECK '+JSON.stringify(chk));
+          // find and click submit button
+          const submitBtn=await pg.evaluate(()=>{
+            const bs=[...document.querySelectorAll('button,input[type="submit"]')].map(b=>({tag:b.tagName,text:(b.innerText||b.value||'').trim().slice(0,30),disabled:b.disabled}));
+            const target=[...document.querySelectorAll('button,input[type="submit"]')].find(b=>/sign up|register|create|continue/i.test((b.innerText||b.value||''))&&!b.disabled);
+            if(target){target.click();return 'clicked:'+( target.innerText||target.value||'').slice(0,30);}
+            return 'no-submit:'+JSON.stringify(bs.slice(0,8));
+          });
+          console.log('###SUBMIT_BTN '+submitBtn);
+          await sleep(15000);
+          const after=await pg.evaluate(()=>({url:location.href.slice(0,80),t:document.body.innerText.replace(/\s+/g,' ').slice(0,400)}));
+          console.log('###AFTER_SUBMIT '+JSON.stringify(after));
           await pg.screenshot({path:'/tmp/mastodon-result.png'}).catch(()=>{});
           await b.close();
           PROBE
