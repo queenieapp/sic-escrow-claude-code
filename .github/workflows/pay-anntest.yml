@@ -1,0 +1,12 @@
+name: pay-anntest
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          echo '::notice title=T1::hello-one'
+          sleep 40
+          echo '::notice title=T2::hello-two'
+          sleep 40
