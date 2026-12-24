@@ -1,0 +1,72 @@
+name: plivo-signup-probe
+on: workflow_dispatch
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: plivo signup headless probe
+        run: |
+          cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
+          cat > t.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const TZ = process.env.TZ_OVERRIDE || 'America/Chicago';
+          const EMAIL = process.env.PLIVO_EMAIL || 'moyv54va7q@ruutukf.com';
+          const PW = process.env.PLIVO_PW || 'VqKdp7x2m9k7Qz';
+          const b = await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US'],
+            headless:'new'});
+          const pg = await b.newPage();
+          try { const cdp = await pg.createCDPSession();
+            await cdp.send('Emulation.setTimezoneOverride',{timezone:TZ}); } catch(e){ console.log('tz-override-fail',e.message); }
+          await pg.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+          await pg.setViewport({width:1366,height:900});
+          const sleep = ms=>new Promise(r=>setTimeout(r,ms));
+          const dump = async (tag)=>{
+            let info;
+            try {
+              info = await pg.evaluate(()=>{
+                const q=s=>document.querySelector(s);
+                const tx=s=>{const e=q(s);return e?e.textContent.replace(/\s+/g,' ').trim():null};
+                const inputs=[...document.querySelectorAll('input')].map(i=>({n:i.name,id:i.id,t:i.type,ph:i.placeholder,dt:i.getAttribute('data-testid')}));
+                const btns=[...document.querySelectorAll('button')].map(x=>({t:(x.textContent||'').replace(/\s+/g,' ').trim().slice(0,40),dt:x.getAttribute('data-testid'),dis:x.disabled}));
+                return {tz:(Intl.DateTimeFormat().resolvedOptions().timeZone),url:location.href,
+                        blocked:tx('[data-testid="pre-signup-blocked-alert"]'),
+                        recheck:tx('[data-testid="pre-signup-recheck-btn"]'),
+                        inputs,btns,body:document.body.innerText.replace(/\s+/g,' ').slice(0,700)};
+              });
+            } catch(e){ info={err:e.message}; }
+            console.log('### '+tag+' '+JSON.stringify(info));
+          };
+          await pg.goto('https://console.plivo.com/signup/',{waitUntil:'networkidle2',timeout:90000}).catch(e=>console.log('goto-fail',e.message));
+          await sleep(5000);
+          await dump('A-initial');
+          // best-effort fill
+          try {
+            const em = await pg.$('input[type="email"], input[name*="email" i], input[placeholder*="mail" i]');
+            if (em) { await em.click(); await em.type(EMAIL,{delay:25}); console.log('filled-email'); }
+            const pws = await pg.$$('input[type="password"]');
+            for (const p of pws) { await p.click(); await p.type(PW,{delay:20}); }
+            console.log('filled-passwords', pws.length);
+            await sleep(1200);
+          } catch(e){ console.log('fill-fail',e.message); }
+          await dump('B-filled');
+          // click a submit-ish button
+          try {
+            const btn = await pg.evaluateHandle(()=>{
+              const c=[...document.querySelectorAll('button')];
+              return c.find(b=>/sign ?up|create|continue|register|get started/i.test(b.textContent||'') && !b.disabled) || c.find(b=>!b.disabled);
+            });
+            const el = btn.asElement();
+            if (el) { await el.click(); console.log('clicked-submit'); }
+          } catch(e){ console.log('submit-fail',e.message); }
+          await sleep(7000);
+          await dump('C-after-submit');
+          // try the recheck button if blocked
+          try {
+            const rc = await pg.$('[data-testid="pre-signup-recheck-btn"]');
+            if (rc) { await rc.click(); await sleep(4000); await dump('D-after-recheck'); }
+          } catch(e){}
+          await b.close();
+          JS
+          TZ_OVERRIDE="America/Chicago" PLIVO_EMAIL="moyv54va7q@ruutukf.com" PLIVO_PW="VqKdp7x2m9k7Qz" node t.mjs 2>&1 | tail -40
