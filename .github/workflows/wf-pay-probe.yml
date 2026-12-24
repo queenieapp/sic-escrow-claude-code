@@ -1,0 +1,123 @@
+name: pay-probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: egress geo
+        run: |
+          curl -s -m 25 "http://ip-api.com/json/?fields=status,country,regionName,city,isp,as,query" || true
+          echo
+
+      - name: install chrome deps
+        run: |
+          cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
+          google-chrome --version || true
+
+      - name: payoneer reg form dump
+        run: |
+          cd /tmp
+          cat > pay.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US',
+                  '--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});window.chrome={runtime:{}};});
+          const net=[];
+          pg.on('response',async r=>{const u=r.url();
+            if(/payoneer|captcha|turnstile|recaptcha|geo|country/i.test(u)&&!/\.(css|svg|png|jpg|woff2?|js)$/.test(u)){
+              let bd='';try{bd=(await r.text()).slice(0,400);}catch(e){}
+              net.push({u:u.slice(0,110),st:r.status(),pd:(r.request().postData()||'').slice(0,200),bd:bd.slice(0,300)});}});
+          const dump=async(tag)=>{
+            const d=await pg.evaluate(()=>{
+              const vis=e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);
+                return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
+              return {
+                url:location.href,
+                title:document.title,
+                inputs:[...document.querySelectorAll('input,select,textarea')].filter(vis)
+                  .map(e=>({t:e.tagName.toLowerCase(),ty:e.type||'',name:e.name||'',id:e.id||'',ph:e.placeholder||'',
+                            req:e.required||false,
+                            opts:e.tagName==='SELECT'?[...e.options].map(o=>o.value+'|'+o.text).slice(0,60):undefined})),
+                buttons:[...document.querySelectorAll('button,[role=button]')].filter(vis)
+                  .map(e=>(e.innerText||'').trim().slice(0,60)).filter(Boolean).slice(0,30),
+                text:(document.body.innerText||'').replace(/\s+/g,' ').slice(0,2500),
+                captcha:[...document.querySelectorAll('[class*=captcha],[id*=captcha],[class*=turnstile],iframe')].filter(vis)
+                  .map(e=>(e.id||'')+'|'+(e.className||'').slice(0,60)+'|'+(e.src||'').slice(0,80)).slice(0,12)
+              };});
+            console.log('###'+tag+' '+JSON.stringify(d));
+          };
+          for(const u of ['https://app.payoneer.com/reg','https://www.payoneer.com/reg']){
+            try{
+              await pg.goto(u,{waitUntil:'networkidle2',timeout:80000});
+              await sleep(6000);
+              await dump('PAYONEER:'+u);
+              console.log('###NET '+JSON.stringify(net.slice(-25)));
+            }catch(e){console.log('###ERR '+u+' '+e.message.slice(0,160));}
+          }
+          await b.close();
+          JS
+          node pay.mjs 2>&1 | tail -40
+
+      - name: paypal signup form dump
+        run: |
+          cd /tmp
+          cat > pp.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US',
+                  '--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});window.chrome={runtime:{}};});
+          const dump=async(tag)=>{
+            const d=await pg.evaluate(()=>{
+              const vis=e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);
+                return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
+              return {url:location.href,title:document.title,
+                inputs:[...document.querySelectorAll('input,select')].filter(vis)
+                  .map(e=>({ty:e.type||'',name:e.name||'',id:e.id||'',ph:e.placeholder||'',req:e.required||false,
+                            opts:e.tagName==='SELECT'?[...e.options].map(o=>o.value+'|'+o.text).slice(0,80):undefined})),
+                buttons:[...document.querySelectorAll('button,a.btn,[role=button]')].filter(vis)
+                  .map(e=>(e.innerText||'').trim().slice(0,50)).filter(Boolean).slice(0,30),
+                text:(document.body.innerText||'').replace(/\s+/g,' ').slice(0,2000),
+                captcha:[...document.querySelectorAll('[id*=recaptcha],[class*=captcha],iframe')].filter(vis)
+                  .map(e=>(e.id||'')+'|'+(e.className||'').slice(0,50)+'|'+(e.src||'').slice(0,90)).slice(0,10)};});
+            console.log('###'+tag+' '+JSON.stringify(d));
+          };
+          for(const u of ['https://www.paypal.com/signup/account',
+                          'https://www.paypal.com/signup',
+                          'https://www.paypal.com/webapps/mpp/account-selection']){
+            try{
+              await pg.goto(u,{waitUntil:'networkidle2',timeout:80000});
+              await sleep(6000);
+              await dump('PP:'+u);
+            }catch(e){console.log('###ERR '+u+' '+e.message.slice(0,160));}
+          }
+          await b.close();
+          JS
+          node pp.mjs 2>&1 | tail -30
+
+      - name: payout rail reachability
+        run: |
+          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+          for u in "https://wise.com/" "https://www.payoneer.com/reg" \
+                   "https://gumroad.com/" "https://gumroad.com/payouts" \
+                   "https://payhip.com/" "https://www.bigcartel.com/" \
+                   "https://kdp.amazon.com/" "https://draft2digital.com/" \
+                   "https://www.coinbase.com/" "https://exchange.payoneer.com/" \
+                   "https://signup.lynnera.com/" "https://mercuryo.io/" ; do
+            printf "%-45s " "$u"
+            curl -s -o /dev/null -w "%{http_code}\n" -m 25 -A "$UA" -L "$u" || true
+          done
+          echo "-- ip-api for payoneer/wise/gumroad --"
+          for h in www.payoneer.com wise.com gumroad.com www.paypal.com; do
+            printf "%-22s " "$h"; curl -s -m 15 "http://ip-api.com/json/$h?fields=country,city,isp,as" || true; echo
+          done
