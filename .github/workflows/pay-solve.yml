@@ -4,6 +4,9 @@ jobs:
   solve:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    permissions:
+      contents: write
+      actions: read
     steps:
       - name: xvfb
         run: sudo apt-get install -y xvfb >/dev/null 2>&1 || true; which xvfb-run
@@ -11,22 +14,44 @@ jobs:
         run: cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
       - name: solve
         env:
-          TAG: s2
+          TAG: s3
+          GT: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd /tmp
           cat > po.mjs <<'JS'
           import puppeteer from 'puppeteer-core';
           const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-          const TAG=process.env.TAG||'s2';
+          const TAG=process.env.TAG||'s3';
           const EMAIL=process.env.EMAIL||('po-'+TAG+'@tanpony.com');
+          const TOK=process.env.GT||'';
           const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
           const CLIP={x:478,y:218,width:412,height:464};
           const AR_L=[683,489],AR_R=[841,489],SUB=[683,559];
           const RAW='https://raw.githubusercontent.com/queenieapp/sic-escrow-claude-code/main/work/solve/';
+          const DIR='work/solve/'+TAG+'/';
+          const API='https://api.github.com/repos/queenieapp/sic-escrow-claude-code/contents/';
+          const H={'Authorization':'Bearer '+TOK,'Accept':'application/vnd.github+json','User-Agent':'po'};
+          async function putFile(name,contentB64,msg){
+            for(let t=0;t<4;t++){
+              try{
+                let sha;
+                const g=await fetch(API+DIR+name+'?ref=main',{headers:H});
+                if(g.status===200){sha=(await g.json()).sha;}
+                const r=await fetch(API+DIR+name,{method:'PUT',headers:{...H,'Content-Type':'application/json'},
+                  body:JSON.stringify({message:msg,content:contentB64,branch:'main',sha})});
+                if(r.status===201||r.status===200)return true;
+                console.log('###PUTERR '+name+' '+r.status+' '+ (await r.text()).slice(0,80));
+              }catch(e){console.log('###PUTERR '+name+' '+String(e).slice(0,60));}
+              await sleep(4000);
+            }
+            return false;
+          }
+          let SEQ=0;
+          async function state(obj){obj.seq=++SEQ;await putFile('state.json',Buffer.from(JSON.stringify(obj)).toString('base64'),'state '+obj.phase);}
           async function ans(n){
             for(let t=0;t<40;t++){
               try{
-                const r=await fetch(RAW+'ans-'+TAG+'-r'+n+'.json',{cache:'no-store'});
+                const r=await fetch(RAW+DIR+'ans-r'+n+'.json',{cache:'no-store'});
                 if(r.status===200){return await r.json();}
               }catch(e){}
               await sleep(15000);
@@ -35,6 +60,7 @@ jobs:
           }
           let b,pg;
           try{
+          await state({phase:'boot'});
           b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
             args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],headless:false});
           pg=await b.newPage();
@@ -71,9 +97,7 @@ jobs:
                 im.forEach(s=>out.push(s));}catch(e){}
             }
             out.forEach(s=>console.log('###IMGS '+tag+' '+s));
-            const big=out.filter(s=>{const w=+(s.match(/\|w=(\d+)/)||[])[1]||0;return w>=80&&!s.startsWith('data:');});
-            console.log('::notice title=IMGS-'+tag+'::'+big.map(s=>s.split('|')[0]).join('|'));
-            return big.map(s=>s.split('|')[0]);
+            return out.filter(s=>{const w=+(s.match(/\|w=(\d+)/)||[])[1]||0;return w>=80&&!s.startsWith('data:');}).map(s=>s.split('|')[0]);
           }
           let pf=null;
           for(let i=0;i<20&&!pf;i++){
@@ -84,54 +108,55 @@ jobs:
           if(!pf){
             console.log('###NOPUZZLE');
             for(const f of pg.frames())console.log('###FR '+f.url().slice(0,90));
-            console.log('::notice title=STATUS::NOPUZZLE');
+            await state({phase:'nopuzzle'});
           }else{
             console.log('###PUZ '+pf.f.url().slice(0,90)+' | '+pf.t.slice(0,160));
-            await imgDump('start');
-            console.log('::notice title=STATUS::PUZZLE '+pf.t.slice(0,120));
+            const u0=await imgDump('start');
+            await putFile('urls-start.json',Buffer.from(JSON.stringify(u0)).toString('base64'),'urls');
+            await state({phase:'puz',txt:pf.t.slice(0,160),urls:u0.length});
             for(let r=1;r<=10;r++){
               pf=await puzFrame();
-              if(!pf){console.log('###GONE@'+r);console.log('::notice title=STATUS::GONE@'+r);break;}
+              if(!pf){console.log('###GONE@'+r);await state({phase:'gone',r});break;}
               const m=pf.t.match(/\((\d+)\s*of\s*(\d+)\)/);
               console.log('###ROUND '+r+' cur='+(m?m[1]:'?')+' txt='+pf.t.slice(0,90));
-              console.log('::notice title=STATUS::ROUND '+r+' cur='+(m?m[1]:'?'));
               const urls=await imgDump('r'+r);
+              await putFile('urls-r'+r+'.json',Buffer.from(JSON.stringify(urls)).toString('base64'),'urls r'+r);
               const shots=[await pg.screenshot({clip:CLIP})];
               for(let k=1;k<5;k++){
                 await pg.mouse.click(AR_R[0],AR_R[1]); await sleep(1300);
                 shots.push(await pg.screenshot({clip:CLIP}));
               }
               let idx=4;
+              for(let k=0;k<5;k++){await putFile('r'+r+'-c'+k+'.png',shots[k].toString('base64'),'shot r'+r+' c'+k);}
               shots.forEach((s,k)=>console.log('###B64 r'+r+' c'+k+' '+s.toString('base64')));
               console.log('###SWEEPDONE r'+r);
-              console.log('::notice title=STATUS::SWEEPDONE '+r+' urls='+urls.length);
+              await state({phase:'sweepdone',r,urls});
               const a=await ans(r);
               let j=0;
               if(a&&typeof a.choice==='number'){j=Math.max(0,Math.min(4,a.choice));}
-              else{console.log('###NOANS r'+r+' guess0');console.log('::notice title=STATUS::NOANS '+r);}
+              else{console.log('###NOANS r'+r+' guess0');}
               while(idx>j){await pg.mouse.click(AR_L[0],AR_L[1]);idx--;await sleep(900);}
               while(idx<j){await pg.mouse.click(AR_R[0],AR_R[1]);idx++;await sleep(900);}
               await pg.mouse.click(SUB[0],SUB[1]);
               console.log('###SUB r'+r+' c'+j);
-              console.log('::notice title=STATUS::SUB '+r+' c'+j);
               await sleep(3000);
               const after=await puzFrame();
-              if(!after){console.log('###MODALGONE r'+r);console.log('::notice title=STATUS::MODALGONE '+r);break;}
+              if(!after){console.log('###MODALGONE r'+r);await state({phase:'modalgone',r,j});break;}
               const m2=after.t.match(/\((\d+)\s*of\s*(\d+)\)/);
               console.log('###AFTER r'+r+' cur='+(m2?m2[1]:'?')+' txt='+after.t.slice(0,90));
-              console.log('::notice title=STATUS::AFTER '+r+' cur='+(m2?m2[1]:'?'));
+              await state({phase:'after',r,j,cur:m2?m2[1]:'?'});
             }
           }
           await sleep(3000);
           let st='';try{st=await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' '));}catch(e){}
           console.log('###FINAL '+st.slice(0,300));
           console.log('###ADV '+(/first name|last name|business|country|entity|individual|verify|code|sent|password/i.test(st)&&!/business email/i.test(st)));
-          console.log('::notice title=STATUS::FINAL adv='+(/first name|last name|business|country|entity|individual|verify|code|sent|password/i.test(st)&&!/business email/i.test(st)));
+          await state({phase:'final',adv:/first name|last name|business|country|entity|individual|verify|code|sent|password/i.test(st)&&!/business email/i.test(st),st:st.slice(0,250)});
           await pg.screenshot({path:'/tmp/final.png'}).catch(()=>{});
-          }catch(e){console.log('###ERR '+String(e).slice(0,300));console.log('::notice title=STATUS::ERR '+String(e).slice(0,150));}
+          }catch(e){console.log('###ERR '+String(e).slice(0,300));await state({phase:'err',e:String(e).slice(0,200)});}
           await b&&b.close();
           JS
-          xvfb-run -a node po.mjs 2>&1 | grep --line-buffered -E '^::notice|^###' | head -400
+          xvfb-run -a node po.mjs 2>&1 | grep --line-buffered -E '^###' | head -400
       - uses: actions/upload-artifact@v4
         if: always()
         with:
