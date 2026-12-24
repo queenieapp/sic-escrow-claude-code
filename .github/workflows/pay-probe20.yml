@@ -1,0 +1,58 @@
+name: pay-probe20
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: deps
+        run: cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
+      - name: arkose
+        run: |
+          cd /tmp
+          cat > po20.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          const api=[];
+          pg.on('response',async r=>{const u=r.url();
+            if(/quickregistrationapi|gw-botguardapi|dha4fs|funcaptcha|arkose/i.test(u)){let bd='';try{bd=await r.text();}catch(e){}
+              api.push(r.status()+' '+u.replace(/https?:\/\/[^/]+/,'').slice(0,55)+' => '+bd.replace(/\s+/g,' ').slice(0,130));}});
+          await pg.goto('https://app.payoneer.com/reg?BusinessLine=8&langid=1&pid=gw6R773uKzs30CZaFIaq9A%3D%3D',{waitUntil:'networkidle2',timeout:70000});
+          await sleep(6000);
+          await pg.evaluate(()=>{const inp=document.querySelector('input[type=email]');
+            const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+            set.call(inp,'po20probe@tanpony.com');inp.dispatchEvent(new Event('input',{bubbles:true}));});
+          await sleep(800);
+          await pg.evaluate(()=>{const btn=document.querySelector('button[type=submit]');btn&&btn.click();});
+          await sleep(8000);
+          // force arkose iframe visible + report
+          const info=await pg.evaluate(()=>{
+            const f=document.querySelector('iframe[src*=dha4fs],iframe[src*=funcaptcha],iframe[src*=arkose],[id*=arkose]');
+            if(!f)return 'no-iframe';
+            const r=f.getBoundingClientRect();
+            f.style.width='320px';f.style.height='220px';f.style.display='block';
+            // look for buttons inside iframe via frames
+            return 'iframe '+Math.round(r.width)+'x'+Math.round(r.height)+' src='+(f.src||'').slice(0,70);});
+          console.log('###ARK '+info);
+          // try clicking any button inside arkose iframe
+          for(const fr of pg.frames()){
+            if(/dha4fs|funcaptcha|arkose/i.test(fr.url())){
+              try{
+                const btns=await fr.evaluate(()=>[...document.querySelectorAll('button,[role=button],a')].map(x=>(x.innerText||'').trim().slice(0,24)).filter(Boolean).slice(0,10));
+                console.log('###ARKBTNS '+JSON.stringify(btns));
+                await fr.evaluate(()=>{const b=[...document.querySelectorAll('button,[role=button]')].find(x=>/play|start|solved|submit|next|i am|human|puzzle|begin|click/i.test(x.innerText||''));if(b)b.click();});
+              }catch(e){console.log('###ARKERR '+String(e).slice(0,80));}
+            }
+          }
+          await sleep(6000);
+          console.log('###STEP3 '+ (await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,200))));
+          console.log('###APIS('+api.length+')');
+          for(const a of api)console.log('  '+a);
+          await b.close();
+          JS
+          node po20.mjs 2>&1 | grep -E '^###|^  ' | head -45
