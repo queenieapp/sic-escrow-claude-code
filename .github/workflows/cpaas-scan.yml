@@ -1,0 +1,49 @@
+name: cpaas-scan
+on: workflow_dispatch
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: scan CPaaS signups headless
+        run: |
+          cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
+          cat > t.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const URLS = [
+            'https://telnyx.com/sign-up',
+            'https://portal.telnyx.com/',
+            'https://vonage.com/page/get-started',
+            'https://dashboard.vonage.com/',
+            'https://bird.com/sign-up',
+            'https://console.sinch.com/',
+            'https://www.clicksend.com/signup/',
+            'https://www.zoomphone.com/',
+          ];
+          const b = await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US'],
+            headless:'new'});
+          const sleep = ms=>new Promise(r=>setTimeout(r,ms));
+          for (const u of URLS) {
+            const pg = await b.newPage();
+            await pg.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+            await pg.setViewport({width:1366,height:900});
+            let out = {url:u};
+            try {
+              await pg.goto(u,{waitUntil:'networkidle2',timeout:60000});
+              await sleep(4000);
+              out = await pg.evaluate((u)=>{
+                const q=s=>document.querySelector(s);
+                const tx=s=>{const e=q(s);return e?e.textContent.replace(/\s+/g,' ').trim().slice(0,120):null};
+                const inputs=[...document.querySelectorAll('input')].map(i=>({n:i.name,t:i.type,ph:i.placeholder})).slice(0,12);
+                const blocked = /vpn|proxy|not available in your region|unavailable in your region/i.test(document.body.innerText);
+                return {url:u,final:location.href,title:document.title,inputs,blocked,
+                        body:document.body.innerText.replace(/\s+/g,' ').slice(0,420)};
+              },u);
+            } catch(e){ out.err=e.message.slice(0,160); }
+            console.log('### '+JSON.stringify(out));
+            await pg.close();
+          }
+          await b.close();
+          JS
+          node t.mjs 2>&1 | grep '^###' | head -20
