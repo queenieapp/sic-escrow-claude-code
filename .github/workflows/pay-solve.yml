@@ -14,7 +14,7 @@ jobs:
         run: cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
       - name: solve
         env:
-          TAG: s5
+          TAG: s6
           GT: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd /tmp
@@ -40,15 +40,16 @@ jobs:
               if(g.status===200){sha=(await g.json()).sha;}
               const r=await fetch(API+DIR+name,{method:'PUT',headers:{...H,'Content-Type':'application/json'},
                 body:JSON.stringify({message:msg,content:contentB64,branch:'main',sha})});
-              return r.status;
-            }catch(e){return 0;}
+              if(r.status!==201&&r.status!==200){return {st:r.status,body:(await r.text()).slice(0,300),sha:sha};}
+              return {st:r.status,body:'',sha:sha};
+            }catch(e){return {st:0,body:String(e).slice(0,120),sha:undefined};}
           }
           async function putOne(name,contentB64,msg){
             for(let t=0;t<6;t++){
-              const st=await putOneNoRetry(name,contentB64,msg);
-              if(st===200||st===201)return st;
-              console.log('###PUTERR '+name+' '+st+' try'+t);
-              await plog({ev:'puterr',name,st,try:t});
+              const o=await putOneNoRetry(name,contentB64,msg);
+              if(o.st===200||o.st===201)return o.st;
+              console.log('###PUTERR '+name+' '+o.st+' try'+t+' '+o.body.slice(0,150));
+              await plog({ev:'puterr',name,st:o.st,try:t,body:o.body.slice(0,250)});
               await sleep(3000);
             }
             return 0;
