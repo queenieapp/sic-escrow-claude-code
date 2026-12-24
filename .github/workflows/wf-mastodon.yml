@@ -41,10 +41,12 @@ jobs:
           await pg.keyboard.type('vera_quinn_vq@tutamail.com',{delay:60});
           await sleep(500);
           await pg.evaluate(()=>{const p=document.getElementById('user_password');if(p){p.focus();p.value='';}});
-          await pg.keyboard.type(process.env.MASTODON_PW||'pw123',{delay:60});
+          const PW=process.env.MASTODON_PW||'placeholder12345';
+          await pg.evaluate(()=>{const p=document.getElementById('user_password');if(p){p.focus();p.value='';}});
+          await pg.keyboard.type(PW,{delay:60});
           await sleep(500);
           await pg.evaluate(()=>{const p=document.getElementById('user_password_confirmation');if(p){p.focus();p.value='';}});
-          await pg.keyboard.type(process.env.MASTODON_PW||'pw123',{delay:60});
+          await pg.keyboard.type(PW,{delay:60});
           await sleep(500);
           // honeypot: leave user[confirm_password] EMPTY
           // birthday
@@ -78,6 +80,19 @@ jobs:
           });
           console.log('###SUBMIT_BTN '+submitBtn);
           await sleep(15000);
+          // check for errors
+          const errs=await pg.evaluate(()=>{
+            const errEls=[...document.querySelectorAll('[class*="error"],[class*="alert"],[class*="invalid"],[class*="hint"],[class*="message"]')];
+            return errEls.map(e=>e.innerText.trim()).filter(t=>t.length>3&&t.length<200).slice(0,8);
+          });
+          console.log('###ERRORS '+JSON.stringify(errs));
+          // if still on same page, try Enter key
+          const url=await pg.evaluate(()=>location.href);
+          if(/sign_up/.test(url)){
+            console.log('###STILL_ON_SIGNUP trying Enter');
+            await pg.evaluate(()=>{const f=document.querySelector('form');if(f)f.submit();});
+            await sleep(12000);
+          }
           const after=await pg.evaluate(()=>({url:location.href.slice(0,80),t:document.body.innerText.replace(/\s+/g,' ').slice(0,400)}));
           console.log('###AFTER_SUBMIT '+JSON.stringify(after));
           await pg.screenshot({path:'/tmp/mastodon-result.png'}).catch(()=>{});
