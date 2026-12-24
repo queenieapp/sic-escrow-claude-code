@@ -1,0 +1,150 @@
+name: pay-probe4
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: geo
+        run: curl -s -m 25 "http://ip-api.com/json/?fields=status,country,regionName,city,isp,as,query"; echo
+
+      - name: deps
+        run: |
+          cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
+
+      - name: payoneer full flow
+        run: |
+          cd /tmp
+          cat > po4.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US',
+                  '--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});window.chrome={runtime:{}};});
+          const apis=[];
+          pg.on('response',async r=>{const u=r.url();
+            if(/gw-quickreg|quickregistration|captcha|turnstile/i.test(u)){
+              let bd='';try{bd=(await r.text()).slice(0,420);}catch(e){}
+              apis.push({u:u.slice(0,110),st:r.status(),pd:(r.request().postData()||'').slice(0,220),bd:bd.replace(/\s+/g,' ').slice(0,320)});}});
+          const snap=async(tag)=>{
+            const d=await pg.evaluate(()=>{
+              const vis=e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);
+                return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
+              return {url:location.href.slice(0,110),
+                inputs:[...document.querySelectorAll('input,select')].filter(vis)
+                  .map(e=>({ty:e.type||'',name:e.name||'',id:e.id||'',ph:e.placeholder||'',val:(e.value||'').slice(0,30),
+                    opts:e.tagName==='SELECT'?[...e.options].map(o=>o.value+'|'+o.text).slice(0,90):undefined})),
+                radios:[...document.querySelectorAll('[role=radio],[type=radio]')].filter(vis)
+                  .map(e=>(e.name||'')+'|'+(e.value||'')+'|'+(e.getAttribute('aria-label')||(e.closest('label')?e.closest('label').innerText:'')||'').trim().slice(0,50)).slice(0,20),
+                buttons:[...document.querySelectorAll('button,a[role=button]')].filter(vis)
+                  .map(e=>(e.innerText||'').trim().slice(0,40)).filter(Boolean).slice(0,20),
+                text:(document.body.innerText||'').replace(/\s+/g,' ').slice(0,1400)};});
+            console.log('###'+tag+' '+JSON.stringify(d));
+          };
+          const setv=(sel,v)=>pg.evaluate((s,val)=>{const el=document.querySelector(s);
+            if(!el)return 'MISS';const d=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+            d.call(el,val);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));return 'ok';},sel,v);
+          const clickTxt=(re)=>pg.evaluate(r=>{const b=[...document.querySelectorAll('button,a[role=button]')]
+            .find(x=>new RegExp(r,'i').test((x.innerText||'').trim()));if(b){b.click();return (b.innerText||'').trim();}return 'NO:'+re;},re.source);
+
+          // temp email
+          let mail='po4probe'+Date.now()+'@tanpony.com';
+          try{
+            const d=await (await fetch('https://api.internal.temp-mail.io/api/v3/domains',{})).json();
+            const doms=((d&&d.domains)||[]).map(x=>x.name).filter(n=>!/ooynib|euploading/.test(n));
+            const pick=(doms.find(n=>/tanpony|olipii/.test(n))||doms[0]);
+            if(pick){const n=await (await fetch('https://api.internal.temp-mail.io/api/v3/email/new',{method:'POST',
+              headers:{'Content-Type':'application/json'},body:JSON.stringify({domain:pick})})).json();
+              if(n&&n.email) mail=n.email;}
+          }catch(e){console.log('###MAILERR '+e.message.slice(0,100));}
+          console.log('###MAIL '+mail);
+
+          const P='gw6R773uKzs30CZaFIaq9A%3D%3D';
+          const U='https://app.payoneer.com/reg?BusinessLine=8&langid=1&pid='+P;
+          try{
+            await pg.goto(U,{waitUntil:'domcontentloaded',timeout:70000});
+            await sleep(8000);
+            await snap('S0-email');
+            console.log('###SET '+await setv('#email',mail));
+            await sleep(800);
+            console.log('###CLICKNEXT '+await clickTxt('^(Next|下一步)$'));
+            await sleep(9000);
+            await snap('S1-after-email');
+            console.log('###API1 '+JSON.stringify(apis.slice(-14)));
+            // try account type = individual
+            console.log('###CLICKIND '+await clickTxt('individual|个人'));
+            await sleep(2500);
+            await snap('S2-acctype');
+            // try continue
+            for(const r of ['^(Continue|Next|下一步|Confirm)$','^(Continue|Next)$']){
+              const c=await clickTxt(r); console.log('###CNT '+c); await sleep(6000);
+              const t=await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,300));
+              if(!/^NO:/.test(c)) break;
+            }
+            await snap('S3-country');
+            // choose China if a country field exists
+            const ch=await pg.evaluate(()=>{
+              const sels=[...document.querySelectorAll('select')];
+              for(const s of sels){const o=[...s.options].find(o=>/china|中国|\bCN\b/i.test(o.text));
+                if(o){s.value=o.value;s.dispatchEvent(new Event('change',{bubbles:true}));return 'sel:'+o.text;}}
+              const el=[...document.querySelectorAll('input')].find(i=>/country|国家|region/i.test(i.name+i.id+i.placeholder));
+              if(el){const d=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+                d.call(el,'China');el.dispatchEvent(new Event('input',{bubbles:true}));return 'typed';}
+              return 'NOCOUNTRYFIELD';});
+            console.log('###COUNTRY '+ch);
+            await sleep(6000);
+            await snap('S4-after-country');
+            // phone step: list dial codes
+            const ph=await pg.evaluate(()=>{
+              const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0;};
+              return {selects:[...document.querySelectorAll('select')].filter(vis)
+                        .map(s=>({name:s.name||s.id||'',n:s.options.length,
+                                  has86:[...s.options].some(o=>/\+?86|china|中国/i.test(o.text)),
+                                  sample:[...s.options].slice(0,6).map(o=>o.text)})),
+                      inputs:[...document.querySelectorAll('input')].filter(vis)
+                        .map(i=>({ty:i.type,name:i.name||i.id,ph:i.placeholder}))};});
+            console.log('###PHONE '+JSON.stringify(ph));
+            await snap('S5-phone');
+            console.log('###API2 '+JSON.stringify(apis.slice(-18)));
+          }catch(e){console.log('###ERR '+e.message.slice(0,200));}
+          await b.close();
+          JS
+          node po4.mjs 2>&1 | tail -22
+
+      - name: paypal retry variants
+        run: |
+          cd /tmp
+          cat > pp4.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US',
+                  '--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});window.chrome={runtime:{}};});
+          const snap=async(tag)=>{
+            const d=await pg.evaluate(()=>{
+              const vis=e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);
+                return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
+              return {url:location.href.slice(0,110),title:document.title,
+                inputs:[...document.querySelectorAll('input,select')].filter(vis)
+                  .map(e=>({ty:e.type||'',name:e.name||'',id:e.id||'',ph:e.placeholder||'',
+                    opts:e.tagName==='SELECT'?[...e.options].map(o=>o.value+'|'+o.text).slice(0,60):undefined})),
+                text:(document.body.innerText||'').replace(/\s+/g,' ').slice(0,900)};});
+            console.log('###'+tag+' '+JSON.stringify(d));
+          };
+          for(const u of ['https://www.paypal.com/signup/account?country.x=US&locale.x=en_US',
+                          'https://www.paypal.com/agw/signup',
+                          'https://www.paypal.com/signin?intent=signup&country.x=US&locale.x=en_US']){
+            try{ await pg.goto(u,{waitUntil:'domcontentloaded',timeout:70000}); await sleep(11000); await snap('PP4:'+u.slice(24,60)); }
+            catch(e){console.log('###ERR '+u.slice(0,50)+' '+e.message.slice(0,120));}
+          }
+          await b.close();
+          JS
+          node pp4.mjs 2>&1 | tail -8
