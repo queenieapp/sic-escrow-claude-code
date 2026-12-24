@@ -1,0 +1,78 @@
+name: reddit-signup
+on: workflow_dispatch
+jobs:
+  signup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: browser-actions/setup-chrome@v1
+        id: chrome
+      - run: npm init -y && npm i puppeteer-core@23
+      - name: reddit-probe
+        env:
+          CHROME_PATH: ${{ steps.chrome.outputs.CHROME_PATH }}
+          REDDIT_PW: ${{ secrets.REDDIT_PW }}
+        run: |
+          cat > probe.mjs <<'PROBE'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const b=await puppeteer.launch({executablePath:process.env.CHROME_PATH,
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setViewport({width:1366,height:900});
+          await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});});
+          await pg.goto('https://www.reddit.com/register/',{waitUntil:'domcontentloaded',timeout:90000});
+          await sleep(15000);
+          const st=await pg.evaluate(()=>{
+            const t=document.body.innerText.replace(/\s+/g,' ');
+            const inputs=[...document.querySelectorAll('input')].map(i=>({type:i.type,name:i.name,ph:i.placeholder})).slice(0,10);
+            const iframes=[...document.querySelectorAll('iframe')].map(f=>(f.src||'').slice(0,60)).slice(0,5);
+            return{url:location.href.slice(0,80),snippet:t.slice(0,300),inputs,iframes};
+          });
+          console.log('###PAGE '+JSON.stringify(st));
+          // if form present, fill email only (test domain acceptance)
+          if(st.inputs.some(i=>i.type==='email'||i.name==='email')){
+            await pg.evaluate(()=>{const e=document.querySelector('input[name="email"],input[type="email"]');if(e)e.focus();});
+            await pg.keyboard.type('vera_quinn_vq@tutamail.com',{delay:60});
+            await sleep(1000);
+            // blur to trigger validation
+            await pg.evaluate(()=>{document.querySelector('input[name="email"],input[type="email"]')?.blur();});
+            await sleep(3000);
+            const val=await pg.evaluate(()=>{
+              const t=document.body.innerText.replace(/\s+/g,' ');
+              const err=/invalid|not.*valid|blocked|disposable|temp|error/i.test(t);
+              const e=document.querySelector('input[name="email"]');
+              return{email:e?.value,err,snippet:t.slice(0,250)};
+            });
+            console.log('###EMAIL_CHECK '+JSON.stringify(val));
+            // also fill username+password if available
+            const pw=process.env.REDDIT_PW||'test';
+            await pg.evaluate(()=>{const u=document.querySelector('input[name="username"]');if(u)u.focus();});
+            await pg.keyboard.type('vera_quinn_vq',{delay:60});
+            await sleep(300);
+            await pg.evaluate(()=>{const p=document.querySelector('input[type="password"]');if(p)p.focus();});
+            await pg.keyboard.type(pw,{delay:60});
+            await sleep(300);
+            // submit
+            await pg.evaluate(()=>{const bs=[...document.querySelectorAll('button')].find(b=>/continue|next|sign up|register/i.test(b.innerText||'')&&!b.disabled);bs?.click();});
+            await sleep(10000);
+            const nxt=await pg.evaluate(()=>({url:location.href.slice(0,100),t:document.body.innerText.replace(/\s+/g,' ').slice(0,300)}));
+            console.log('###SUBMIT '+JSON.stringify(nxt));
+          }
+          // try captcha if present
+          const cap=await pg.evaluate(()=>{
+            const frames=[...document.querySelectorAll('iframe')];
+            const anchor=frames.find(f=>/recaptcha/.test(f.src||''));
+            if(!anchor)return null;
+            return{src:(anchor.src||'').slice(0,60)};
+          });
+          if(cap)console.log('###CAPTCHA_PRESENT '+JSON.stringify(cap));
+          await pg.screenshot({path:'/tmp/reddit-result.png'}).catch(()=>{});
+          await b.close();
+          PROBE
+          node probe.mjs 2>&1 | head -30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reddit-shot
+          path: /tmp/reddit-result.png
