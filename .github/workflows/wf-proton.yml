@@ -1,0 +1,63 @@
+name: proton-signup
+on: workflow_dispatch
+jobs:
+  signup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: browser-actions/setup-chrome@v1
+      - run: npm ci || npm init -y && npm i puppeteer-core@23
+      - name: probe
+        run: |
+          cat > probe.mjs <<'PROBE'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const b=await puppeteer.launch({executablePath:process.env.CHROME_PATH||'chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setViewport({width:1366,height:900});
+          await pg.goto('https://account.proton.me/signup',{waitUntil:'domcontentloaded',timeout:90000});
+          await sleep(10000);
+          // click Free
+          await pg.evaluate(()=>{const btn=[...document.querySelectorAll('button')].find(x=>(x.innerText||'').trim().startsWith('Free'));btn&&btn.click();});
+          await sleep(1500);
+          // click Start using Proton Mail
+          await pg.evaluate(()=>{const btn=[...document.querySelectorAll('button')].find(x=>/start using proton/i.test(x.innerText||''));btn&&btn.click();});
+          await sleep(7000);
+          // scroll to form
+          await pg.evaluate(()=>{const h=[...document.querySelectorAll('*')].find(x=>(x.innerText||'').trim()==='Create your Proton account');h&&h.scrollIntoView({block:'start'});});
+          await sleep(1000);
+          // dump all inputs
+          const ins=await pg.evaluate(()=>[...document.querySelectorAll('input')].map(i=>{const r=i.getBoundingClientRect();return{tag:i.tagName,type:i.type,id:i.id,n:i.name,x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.width),vis:r.width>0};}).slice(0,10));
+          console.log('###INS '+JSON.stringify(ins));
+          // try to find and fill username
+          const uFill=await pg.evaluate(()=>{
+            const un=document.querySelector('#username');
+            if(!un)return'nf';
+            un.focus();
+            document.execCommand('insertText',false,'vera_quinn_vq');
+            return'un='+un.value;});
+          console.log('###UFILL '+uFill);
+          // fill passwords
+          const pFill=await pg.evaluate(()=>{
+            const pws=[...document.querySelectorAll('input[type=password]')];
+            const out=[];
+            if(pws[0]){pws[0].focus();document.execCommand('insertText',false,'Vq2026!Secure#Pass');out.push('pw1='+pws[0].value.slice(0,4));}
+            if(pws[1]){pws[1].focus();document.execCommand('insertText',false,'Vq2026!Secure#Pass');out.push('pw2='+pws[1].value.slice(0,4));}
+            return out.join(' ')||'none';});
+          console.log('###PFILL '+pFill);
+          await sleep(2000);
+          // submit
+          await pg.evaluate(()=>{const btn=[...document.querySelectorAll('button')].find(x=>/start using proton/i.test(x.innerText||'')&&!x.disabled);btn&&btn.click();});
+          await sleep(12000);
+          console.log('###PAGE2 '+(await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,300))));
+          console.log('###URL2 '+pg.url());
+          await pg.screenshot({path:'/tmp/proton-result.png'}).catch(()=>{});
+          await b.close();
+          PROBE
+          node probe.mjs 2>&1 | head -20
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proton-shot
+          path: /tmp/proton-result.png
