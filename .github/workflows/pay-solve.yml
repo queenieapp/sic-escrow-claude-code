@@ -14,7 +14,7 @@ jobs:
         run: cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
       - name: solve
         env:
-          TAG: s10
+          TAG: s11
           GT: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd /tmp
@@ -62,12 +62,12 @@ jobs:
           let SEQ=0;
           async function state(obj){obj.seq=++SEQ;await putFile('state.json',Buffer.from(JSON.stringify(obj)).toString('base64'),'state '+obj.phase);}
           async function ans(n){
-            for(let t=0;t<40;t++){
+            for(let t=0;t<120;t++){
               try{
-                const r=await fetch(RAW+DIR+'ans-r'+n+'.json',{cache:'no-store'});
-                if(r.status===200){return await r.json();}
+                const r=await fetch('https://api.github.com/repos/queenieapp/sic-escrow-claude-code/contents/'+DIR+'ans-r'+n+'.json?ref=main',{headers:{Authorization:'Bearer '+(process.env.GT||process.env.GITHUB_TOKEN),'Accept':'application/vnd.github+json','User-Agent':'po'},cache:'no-store'});
+                if(r.status===200){const j=await r.json();return JSON.parse(Buffer.from(j.content,'base64').toString('utf8'));}
               }catch(e){}
-              await sleep(15000);
+              await sleep(5000);
             }
             return null;
           }
