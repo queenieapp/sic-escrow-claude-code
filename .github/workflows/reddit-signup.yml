@@ -10,7 +10,7 @@ jobs:
       - name: reddit signup
         run: |
           cd /tmp
-          cat > rd4.mjs <<'JS'
+          cat > rd5.mjs <<'JS'
           import puppeteer from 'puppeteer-core';
           const sleep=ms=>new Promise(r=>setTimeout(r,ms));
           const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -18,38 +18,55 @@ jobs:
             args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],headless:'new'});
           const pg=await b.newPage();
           await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
-          const api=[];
-          pg.on('response',async r=>{const u=r.url();
-            if(/register|signup|username|captcha/i.test(u)&&!/\.js|\.css|\.png|\.jpg|\.svg|\.woff/.test(u)){
-              let bd='';try{bd=await r.text();}catch(e){}
-              api.push(r.status()+' '+u.replace(/https?:\/\/[^/]+/,'').slice(0,60)+' => '+bd.replace(/\s+/g,' ').slice(0,130));}});
           await pg.goto('https://www.reddit.com/register/',{waitUntil:'networkidle2',timeout:70000});
           await sleep(5000);
-          // click Email field by coords (683,448) then type
-          await pg.mouse.click(683,448);
-          await sleep(800);
-          await pg.keyboard.type('43tzs2n8ol@tanpony.com',{delay:60});
-          await sleep(1500);
-          // is Continue enabled now?
-          const cont=await pg.evaluate(()=>{const btns=[...document.querySelectorAll('button')];
-            return btns.map(x=>({t:(x.innerText||'').trim().slice(0,20),d:x.disabled})).filter(x=>x.t);});
-          console.log('###BTNS '+JSON.stringify(cont).slice(0,300));
-          // check field value
-          const val=await pg.evaluate(()=>{const a=document.activeElement;return (a?a.tagName+':'+(a.value||a.innerText||'').slice(0,40):'none');});
-          console.log('###ACTIVE '+val);
-          await pg.screenshot({path:'/tmp/rd4-1.png'}).catch(()=>{});
-          // click Continue (683,757)
-          await pg.mouse.click(683,757);
-          await sleep(6000);
-          console.log('###PAGE2 '+(await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,250))));
-          await pg.screenshot({path:'/tmp/rd4-2.png'}).catch(()=>{});
-          console.log('###APIS('+api.length+')');
-          for(const a of api.slice(0,8))console.log('  '+a);
+          // type email
+          await pg.mouse.click(683,448); await sleep(600);
+          await pg.keyboard.type('43tzs2n8ol@tanpony.com',{delay:50});
+          await sleep(2000);
+          // DOM-click the enabled Continue
+          const c=await pg.evaluate(()=>{
+            const btns=[...document.querySelectorAll('button')].filter(x=>(x.innerText||'').trim()==='Continue'&&!x.disabled);
+            if(btns.length){btns[btns.length-1].click();return 'clicked-'+btns.length;}
+            return 'none';});
+          console.log('###CLICKCONT '+c);
+          await sleep(10000);
+          // dump state
+          const st=await pg.evaluate(()=>{
+            const txt=document.body.innerText.replace(/\s+/g,' ').slice(0,200);
+            const fis=[...document.querySelectorAll('faceplate-text-input,input')].map(x=>{
+              const r=x.getBoundingClientRect();
+              return (x.tagName)+':'+((x.value||x.innerText||x.getAttribute('placeholder')||'').slice(0,30))+'@'+Math.round(r.x+r.width/2)+','+Math.round(r.y+r.height/2)+(r.width>0?'':'(hidden)');}).slice(0,12);
+            const caps={recaptcha:!!document.querySelector('iframe[src*=recaptcha]'),hcaptcha:!!document.querySelector('iframe[src*=hcaptcha]')};
+            return {txt,fis,caps};});
+          console.log('###ST '+JSON.stringify(st).slice(0,500));
+          await pg.screenshot({path:'/tmp/rd5-1.png'}).catch(()=>{});
+          // if username/password step visible, fill them
+          const unf=await pg.evaluate(()=>{
+            const fis=[...document.querySelectorAll('faceplate-text-input,input')].filter(x=>{const r=x.getBoundingClientRect();return r.width>0;});
+            const set=(el,v)=>{if('value' in el){el.value=v;}else{el.focus();}};
+            const out=[];
+            for(const f of fis){
+              const ph=(f.getAttribute('placeholder')||f.name||'').toLowerCase();
+              if(/user|name/.test(ph)){f.value='VeraQuinnVQ';f.dispatchEvent(new Event('input',{bubbles:true}));out.push('username');}
+              else if(/pass/.test(ph)||f.type==='password'){f.value='Reddit!Pass2026x';f.dispatchEvent(new Event('input',{bubbles:true}));out.push('password');}
+            }
+            return out.join('+')||'none-visible';});
+          console.log('###FILL2 '+unf);
+          await sleep(2000);
+          // click Continue again if enabled
+          const c2=await pg.evaluate(()=>{
+            const btns=[...document.querySelectorAll('button')].filter(x=>(x.innerText||'').trim()==='Continue'&&!x.disabled);
+            if(btns.length){btns[btns.length-1].click();return 'clicked';}return 'disabled';});
+          console.log('###CLICK2 '+c2);
+          await sleep(8000);
+          console.log('###PAGE3 '+(await pg.evaluate(()=>document.body.innerText.replace(/\s+/g,' ').slice(0,200))));
+          await pg.screenshot({path:'/tmp/rd5-2.png'}).catch(()=>{});
           await b.close();
           JS
-          node rd4.mjs 2>&1 | grep -E '^###|^  ' | head -20
+          node rd5.mjs 2>&1 | grep -E '^###' | head -12
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rd4-shot
-          path: /tmp/rd4-*.png
+          name: rd5-shot
+          path: /tmp/rd5-*.png
