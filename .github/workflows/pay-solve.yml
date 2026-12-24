@@ -14,7 +14,7 @@ jobs:
         run: cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
       - name: solve
         env:
-          TAG: s3
+          TAG: s4
           GT: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd /tmp
@@ -31,7 +31,7 @@ jobs:
           const DIR='work/solve/'+TAG+'/';
           const API='https://api.github.com/repos/queenieapp/sic-escrow-claude-code/contents/';
           const H={'Authorization':'Bearer '+TOK,'Accept':'application/vnd.github+json','User-Agent':'po'};
-          async function putFile(name,contentB64,msg){
+          async function putOne(name,contentB64,msg){
             for(let t=0;t<4;t++){
               try{
                 let sha;
@@ -39,12 +39,25 @@ jobs:
                 if(g.status===200){sha=(await g.json()).sha;}
                 const r=await fetch(API+DIR+name,{method:'PUT',headers:{...H,'Content-Type':'application/json'},
                   body:JSON.stringify({message:msg,content:contentB64,branch:'main',sha})});
-                if(r.status===201||r.status===200)return true;
-                console.log('###PUTERR '+name+' '+r.status+' '+ (await r.text()).slice(0,80));
+                if(r.status===201||r.status===200)return r.status;
+                const tb=(await r.text()).slice(0,80);
+                console.log('###PUTERR '+name+' '+r.status+' '+tb);
+                return r.status;
               }catch(e){console.log('###PUTERR '+name+' '+String(e).slice(0,60));}
               await sleep(4000);
             }
-            return false;
+            return 0;
+          }
+          async function putFile(name,contentB64,msg){
+            const CH=40000;
+            if(contentB64.length<=CH){const st=await putOne(name,contentB64,msg);if(st!==200&&st!==201)await state({phase:'puterr',name,st});return st;}
+            const n=Math.ceil(contentB64.length/CH);
+            for(let k=0;k<n;k++){
+              const st=await putOne(name+'.p'+k,contentB64.slice(k*CH,(k+1)*CH),msg+' p'+k);
+              if(st!==200&&st!==201){await state({phase:'puterr',name,st});return st;}
+            }
+            await putOne(name+'.parts',String(n),'parts '+name);
+            return 201;
           }
           let SEQ=0;
           async function state(obj){obj.seq=++SEQ;await putFile('state.json',Buffer.from(JSON.stringify(obj)).toString('base64'),'state '+obj.phase);}
@@ -121,13 +134,13 @@ jobs:
               console.log('###ROUND '+r+' cur='+(m?m[1]:'?')+' txt='+pf.t.slice(0,90));
               const urls=await imgDump('r'+r);
               await putFile('urls-r'+r+'.json',Buffer.from(JSON.stringify(urls)).toString('base64'),'urls r'+r);
-              const shots=[await pg.screenshot({clip:CLIP})];
+              const shots=[await pg.screenshot({clip:CLIP,type:'jpeg',quality:72})];
               for(let k=1;k<5;k++){
                 await pg.mouse.click(AR_R[0],AR_R[1]); await sleep(1300);
-                shots.push(await pg.screenshot({clip:CLIP}));
+                shots.push(await pg.screenshot({clip:CLIP,type:'jpeg',quality:72}));
               }
               let idx=4;
-              for(let k=0;k<5;k++){await putFile('r'+r+'-c'+k+'.png',shots[k].toString('base64'),'shot r'+r+' c'+k);}
+              for(let k=0;k<5;k++){console.log('###SHOTSIZE r'+r+' c'+k+' '+shots[k].length);await putFile('r'+r+'-c'+k+'.jpg',shots[k].toString('base64'),'shot r'+r+' c'+k);}
               shots.forEach((s,k)=>console.log('###B64 r'+r+' c'+k+' '+s.toString('base64')));
               console.log('###SWEEPDONE r'+r);
               await state({phase:'sweepdone',r,urls});
