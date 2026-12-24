@@ -14,7 +14,7 @@ jobs:
         run: cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
       - name: solve
         env:
-          TAG: s7
+          TAG: s8
           GT: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd /tmp
@@ -55,11 +55,12 @@ jobs:
             return 0;
           }
           async function putFile(name,contentB64,msg){
-            const CH=40000;
-            if(contentB64.length<=CH){const st=await putOne(name,contentB64,msg);if(st!==200&&st!==201)await state({phase:'puterr',name,st});return st;}
-            const n=Math.ceil(contentB64.length/CH);
+            const raw=Buffer.from(contentB64,'base64');
+            const PB=21000;
+            if(raw.length<=PB){const st=await putOne(name,contentB64,msg);if(st!==200&&st!==201)await state({phase:'puterr',name,st});return st;}
+            const n=Math.ceil(raw.length/PB);
             for(let k=0;k<n;k++){
-              const st=await putOne(name+'.p'+k,contentB64.slice(k*CH,(k+1)*CH),msg+' p'+k);
+              const st=await putOne(name+'.p'+k,raw.slice(k*PB,(k+1)*PB).toString('base64'),msg+' p'+k);
               if(st!==200&&st!==201){await state({phase:'puterr',name,st});return st;}
             }
             await putOne(name+'.parts',String(n),'parts '+name);
