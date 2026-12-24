@@ -1,0 +1,81 @@
+name: demo-ci
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "scripts/**"
+      - "demo/**"
+      - ".mcp.json"
+      - ".github/workflows/demo-ci.yml"
+
+jobs:
+  lifecycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout integration repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: nightly
+
+      - name: Tool versions
+        run: |
+          node --version
+          forge --version || true
+          anvil --version || true
+
+      # The protocol repo is cloned next to this one so scripts/demo.mjs
+      # auto-detects it (ROOT/../sic-escrow). Libs are pinned to foundry.lock.
+      - name: Clone protocol repo + pinned libs
+        run: |
+          set -e
+          git clone --depth 1 https://github.com/siccfo/sic-escrow.git "$GITHUB_WORKSPACE/../sic-escrow"
+          cd "$GITHUB_WORKSPACE/../sic-escrow"
+          mkdir -p lib
+          git clone --depth 1 --branch v1.11.0 https://github.com/foundry-rs/forge-std.git lib/forge-std
+          git clone --depth 1 --branch v5.3.0 https://github.com/OpenZeppelin/openzeppelin-contracts.git lib/openzeppelin-contracts
+          ls lib
+
+      - name: Start anvil
+        run: |
+          nohup anvil --host 127.0.0.1 --port 18545 --chain-id 31337 > /tmp/anvil.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -s -m 2 -X POST -H 'content-type: application/json' \
+                 --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' \
+                 http://127.0.0.1:18545 | grep -q 0x7a69; then
+              echo "anvil up"; exit 0
+            fi
+            sleep 1
+          done
+          echo "anvil did not come up"; tail -30 /tmp/anvil.log; exit 1
+
+      - name: Run one-command demo (full lifecycle)
+        run: |
+          set -o pipefail
+          OUT="demo/ci-run-$(date -u +%Y-%m-%d).txt"
+          SIC_DEMO_REPO="$GITHUB_WORKSPACE/../sic-escrow" \
+          SIC_DEMO_MCP=npx \
+            node scripts/demo.mjs 2>&1 | tee "$OUT"
+          echo "--- tail ---"
+          tail -25 "$OUT"
+
+      - name: Upload demo run log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-run-log
+          path: demo/ci-run-*.txt
+          if-no-files-found: warn
