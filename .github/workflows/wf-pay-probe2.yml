@@ -1,0 +1,134 @@
+name: pay-probe2
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: geo
+        run: curl -s -m 25 "http://ip-api.com/json/?fields=status,country,regionName,city,isp,as,query"; echo
+
+      - name: deps
+        run: |
+          cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
+
+      - name: payoneer reg attempt 2
+        run: |
+          cd /tmp
+          cat > p2.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US',
+                  '--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});window.chrome={runtime:{}};});
+          const apis=[];
+          pg.on('response',async r=>{const u=r.url();
+            if(/app\.payoneer\.com|payoneer\.com\/(api|reg)|geo|country|signup|register/i.test(u)&&!/\.(css|svg|png|jpg|woff2?|gif)$/.test(u)){
+              let bd='';try{bd=(await r.text()).slice(0,500);}catch(e){}
+              apis.push({u:u.slice(0,120),st:r.status(),pd:(r.request().postData()||'').slice(0,200),bd:bd.slice(0,400)});}});
+          const errs=[]; pg.on('pageerror',e=>errs.push(e.message.slice(0,150)));
+          const dump=async(tag)=>{
+            const d=await pg.evaluate(()=>{
+              const vis=e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);
+                return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
+              return {url:location.href,title:document.title,
+                inputs:[...document.querySelectorAll('input,select,textarea')].filter(vis)
+                  .map(e=>({ty:e.type||'',name:e.name||'',id:e.id||'',ph:e.placeholder||'',req:e.required||false,
+                    opts:e.tagName==='SELECT'?[...e.options].map(o=>o.value+'|'+o.text).slice(0,80):undefined})),
+                labels:[...document.querySelectorAll('label')].filter(vis).map(e=>(e.innerText||'').trim().slice(0,60)).filter(Boolean).slice(0,30),
+                buttons:[...document.querySelectorAll('button,a.btn,[role=button]')].filter(vis)
+                  .map(e=>(e.innerText||'').trim().slice(0,50)).filter(Boolean).slice(0,25),
+                text:(document.body.innerText||'').replace(/\s+/g,' ').slice(0,1800),
+                html:document.body.innerHTML.replace(/\s+/g,' ').slice(0,1500)};});
+            console.log('###'+tag+' '+JSON.stringify(d));
+          };
+          const urls=[
+            'https://app.payoneer.com/reg?langid=1',
+            'https://app.payoneer.com/reg?BusinessLine=8&langid=1',
+            'https://app.payoneer.com/reg?BusinessLine=8&langid=4',
+            'https://app.payoneer.com/signup',
+            'https://app.payoneer.com/en/reg'
+          ];
+          for(const u of urls){
+            try{
+              await pg.goto(u,{waitUntil:'domcontentloaded',timeout:70000});
+              await sleep(9000);
+              await dump('PO2:'+u);
+            }catch(e){console.log('###ERR '+u+' '+e.message.slice(0,150));}
+          }
+          console.log('###API '+JSON.stringify(apis.filter(a=>!/doubleclick|google|linkedin|bing|fullstory|dynatrace|amplitude/.test(a.u)).slice(-30)));
+          console.log('###PERR '+JSON.stringify(errs.slice(0,10)));
+          await b.close();
+          JS
+          node p2.mjs 2>&1 | tail -25
+
+      - name: paypal signup attempt 2
+        run: |
+          cd /tmp
+          cat > pp2.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US',
+                  '--disable-blink-features=AutomationControlled'],headless:'new'});
+          const ctx=b.defaultBrowserContext();
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});window.chrome={runtime:{}};});
+          const geo=[];
+          pg.on('response',async r=>{const u=r.url();
+            if(/geo\.ddc|paypalobjects.*signup|api\.paypal|paypal\.com\/signup|mobile-app/.test(u)){
+              let bd='';try{bd=(await r.text()).slice(0,300);}catch(e){}
+              geo.push({u:u.slice(0,130),st:r.status(),bd:bd.slice(0,250)});}});
+          const dump=async(tag)=>{
+            const d=await pg.evaluate(()=>{
+              const vis=e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);
+                return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
+              return {url:location.href,title:document.title,
+                inputs:[...document.querySelectorAll('input,select')].filter(vis)
+                  .map(e=>({ty:e.type||'',name:e.name||'',id:e.id||'',ph:e.placeholder||'',req:e.required||false,
+                    opts:e.tagName==='SELECT'?[...e.options].map(o=>o.value+'|'+o.text).slice(0,90):undefined})),
+                labels:[...document.querySelectorAll('label')].filter(vis).map(e=>(e.innerText||'').trim().slice(0,60)).filter(Boolean).slice(0,25),
+                buttons:[...document.querySelectorAll('button,a,[role=button]')].filter(vis)
+                  .map(e=>(e.innerText||'').trim().slice(0,45)).filter(Boolean).slice(0,25),
+                text:(document.body.innerText||'').replace(/\s+/g,' ').slice(0,1500),
+                htmlLen:document.body.innerHTML.length,
+                iframes:[...document.querySelectorAll('iframe')].map(f=>(f.src||'').slice(0,120)).slice(0,8)};});
+            console.log('###'+tag+' '+JSON.stringify(d));
+          };
+          for(const u of ['https://www.paypal.com/us/webapps/mpp/account-selection',
+                          'https://www.paypal.com/signin?intent=signup',
+                          'https://www.paypal.com/mobile-app/welcome/signup?source=signup']){
+            try{
+              await pg.goto(u,{waitUntil:'domcontentloaded',timeout:70000});
+              await sleep(11000);
+              await dump('PP2:'+u);
+            }catch(e){console.log('###ERR '+u+' '+e.message.slice(0,150));}
+          }
+          console.log('###GEO '+JSON.stringify(geo.slice(-20)));
+          await b.close();
+          JS
+          node pp2.mjs 2>&1 | tail -20
+
+      - name: payout rails reachable
+        run: |
+          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+          for u in "https://wise.com/personal/" "https://wise.com/pricing/" \
+                   "https://www.payoneer.com/money-processor/" \
+                   "https://commerce.coinbase.com/" "https://www.coingate.com/" \
+                   "https://nowpayments.io/" "https://bitpay.com/" \
+                   "https://gumroad.com/help/article/260-your-payout-settings-page" \
+                   "https://dash.payhip.com/" "https://www.bigcartel.com/signup" \
+                   "https://ko-fi.com/" "https://sellfy.com/" \
+                   "https://www.payoneer.com/payment-services/receive-from-marketplaces/" ; do
+            printf "%-58s " "$u"
+            curl -s -o /dev/null -w "%{http_code}\n" -m 25 -A "$UA" -L "$u" || true
+          done
+          echo "-- stripe countries (connect) --"
+          curl -s -m 25 -A "$UA" "https://stripe.com/en-gb/global-payments" -o /tmp/st.html -w "stripe %{http_code} %{size_download}\n" || true
+          grep -oiE "china|chinese" /tmp/st.html | head -3 || true
