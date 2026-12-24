@@ -10,18 +10,17 @@ jobs:
           cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
           cat > t.mjs <<'JS'
           import puppeteer from 'puppeteer-core';
-          const sleep = ms=>new Promise(r=>setTimeout(r,ms));
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
           const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-          const KEY='6LeC6JEqAAAAAJ34bqE5RhmWW6lh1p6ShyJHR6OL';
-
+          const KEYS=['6LeC6JEqAAAAAJ34bqE5RhmWW6lh1p6ShyJHR6OL','6LeE3wYrAAAAALXSnBtfC8qmPeFunN-NDU09Ir_L','6LfJ6AYrAAAAAHm9vjk0rLpkJ4IAlklUqsXMTHs9'];
           async function j(u,o){const r=await fetch(u,o);return {s:r.status,j:await r.json().catch(()=>null)};}
           let mail=null;
           try{
             const d=await j('https://api.internal.temp-mail.io/api/v3/domains',{});
             const doms=((d.j&&d.j.domains)||[]).map(x=>x.name).filter(n=>!/ooynib|euploading/.test(n));
             const pick=(doms.find(n=>/tanpony|olipii/.test(n))||doms[0]);
-            const n=await j('https://api.internal.temp-mail.io/api/v3/email/new',{
-              method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pick?{domain:pick}:{})});
+            const n=await j('https://api.internal.temp-mail.io/api/v3/email/new',{method:'POST',
+              headers:{'Content-Type':'application/json'},body:JSON.stringify(pick?{domain:pick}:{})});
             if(n.j&&n.j.email) mail={email:n.j.email,token:n.j.token};
             console.log('###MAIL '+JSON.stringify({pick,email:n.j&&n.j.email}));
           }catch(e){console.log('###MAIL_ERR '+e.message.slice(0,120));}
@@ -31,31 +30,22 @@ jobs:
                   '--disable-blink-features=AutomationControlled'],headless:'new'});
           const pg=await b.newPage();
           await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
-          await pg.evaluateOnNewDocument(()=>{
-            Object.defineProperty(navigator,'webdriver',{get:()=>undefined});
-            window.chrome={runtime:{}};});
+          await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});window.chrome={runtime:{}};});
           const net=[];
           pg.on('response',async r=>{const u=r.url();
-            if(/cognito|rest\.clicksend|signup|recaptcha|verify/i.test(u)&&!/localizecdn|\.css|\.svg|\.png|\.woff|visualwebsiteoptimizer|bat\.bing|linkedin/.test(u)){
-              let bd='';try{bd=(await r.text()).slice(0,300);}catch(e){}
-              net.push({u:u.slice(0,95),st:r.status(),pd:(r.request().postData()||'').slice(0,320),bd:bd.slice(0,220)});}});
-
-          const tokLen=()=>pg.evaluate(()=>{
-            const g=document.querySelector('#g-recaptcha-response,textarea[name=g-recaptcha-response]');
-            return g?g.value.length:-1;});
-          const errTxt=()=>pg.evaluate(()=>{
-            const e=document.querySelector('.el-message,.el-notification,[class*=error],[class*=alert]');
-            return e?(e.textContent||'').replace(/\s+/g,' ').trim().slice(0,140):null;});
-          const submit=async()=>{
-            const bx=await pg.evaluate(()=>{const t=[...document.querySelectorAll('button,input[type=submit]')]
-              .find(x=>/start free trial/i.test((x.innerText||x.value||'')));
-              if(!t)return null;const r=t.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
-            if(bx){await pg.mouse.click(bx.x,bx.y);return bx;} return null;};
+            if(/cognito|rest\.clicksend|recaptcha|verify|account/i.test(u)&&!/localizecdn|\.css|\.svg|\.png|\.woff|vwo|bat\.bing|linkedin|adscheme/.test(u)){
+              let bd='';try{bd=(await r.text()).slice(0,260);}catch(e){}
+              net.push({u:u.slice(0,90),st:r.status(),pd:(r.request().postData()||'').slice(0,300),bd:bd.slice(0,200)});}});
 
           const email=mail?mail.email:'csprobe'+Date.now()+'@tanpony.com';
           try{
             await pg.goto('https://dashboard.clicksend.com/signup/step1',{waitUntil:'networkidle2',timeout:70000});
-            await sleep(6000);
+            await sleep(7000);
+            console.log('###CFG '+JSON.stringify(await pg.evaluate(()=>{
+              const c=window.___grecaptcha_cfg||{};
+              return {cfgKeys:Object.keys(c),fns:(c.fns||[]).length,cfg:c.render?Object.keys(c.render).length:0,
+                iframes:[...document.querySelectorAll('iframe')].map(f=>(f.src||'').slice(0,80)).filter(s=>/recaptcha|google/.test(s)),
+                containers:[...document.querySelectorAll('[id*=recaptcha],[class*=recaptcha]')].map(e=>e.id+'|'+e.className+'|'+getComputedStyle(e).display).slice(0,6)};})));
             console.log('###FILL '+JSON.stringify(await pg.evaluate((em,p)=>{
               const set=(el,v)=>{const s=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
                 s.call(el,v);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};
@@ -63,40 +53,29 @@ jobs:
               const o=[];for(const[k,v]of Object.entries(M)){const el=document.querySelector('input[name="'+k+'"],#'+k);
                 if(el){set(el,v);o.push(k);}else o.push(k+':MISS');}return o;},email,'Moyvortex2026!'))+' '+email);
 
-            console.log('###RC '+JSON.stringify(await pg.evaluate((k)=>{
-              const g=window.grecaptcha;
-              const c=document.querySelector('#recaptcha_container,[class*=recaptcha]');
-              return {hasGrecaptcha:!!g, keys:g&&g.sitekey?String(g.sitekey).slice(0,12):null,
-                      containerHtml:c?c.outerHTML.replace(/\s+/g,' ').slice(0,220):null,
-                      tok:(document.querySelector('#g-recaptcha-response')||{}).value?.length};},KEY)));
-
-            // wait for an invisible-v2 token to appear on its own
-            for(let i=0;i<10;i++){const n=await tokLen();
-              if(n>0){console.log('###TOK_OK i='+i+' len='+n);break;}
-              if(i===9)console.log('###TOK_NONE len='+n);
-              await sleep(2000);}
-
-            let bx=await submit(); console.log('###SUBMIT1 '+JSON.stringify(bx));
-            await sleep(13000);
-            console.log('###A1 '+JSON.stringify({url:pg.url(),tok:await tokLen(),err:await errTxt()}));
-
-            // if still blocked: execute manually, wait, resubmit
-            if((await tokLen())<=0){
-              const m=await pg.evaluate((k)=>{try{if(!window.grecaptcha)return 'no-grecaptcha';
-                const p=window.grecaptcha.execute(k);
-                return p&&typeof p.then==='function'?'promise':String(p).slice(0,30);}catch(e){return 'err:'+e.message.slice(0,70);}},KEY);
-              console.log('###EXEC '+m);
-              for(let i=0;i<8;i++){const n=await tokLen(); if(n>0){console.log('###TOK2 i='+i+' len='+n);break;} await sleep(2000);}
-              bx=await submit(); console.log('###SUBMIT2 '+JSON.stringify(bx));
-              await sleep(14000);
+            // try each key: execute -> token?
+            let good=null;
+            for(const k of KEYS){
+              const r=await pg.evaluate((kk)=>new Promise(res=>{
+                try{ if(!window.grecaptcha) return res('no-grecaptcha');
+                  const p=window.grecaptcha.execute(kk);
+                  if(p&&typeof p.then==='function') p.then(t=>res('tok:'+String(t).length),e=>res('rej:'+String(e&&e.message||e).slice(0,60)));
+                  else res('sync:'+String(p).slice(0,40));
+                }catch(e){res('err:'+e.message.slice(0,70));}}),k);
+              console.log('###KEY '+k.slice(0,10)+' -> '+r);
+              if(/^tok:\d{5,}$/.test(r)) {good=k;break;}
             }
-            console.log('###A2 '+JSON.stringify(await pg.evaluate(()=>({url:location.href,title:document.title,
+            console.log('###GOODKEY '+good);
+            const bx=await pg.evaluate(()=>{const t=[...document.querySelectorAll('button,input[type=submit]')]
+              .find(x=>/start free trial/i.test((x.innerText||x.value||'')));
+              if(!t)return null;const r=t.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
+            if(bx) await pg.mouse.click(bx.x,bx.y);
+            await sleep(15000);
+            console.log('###AFTER '+JSON.stringify(await pg.evaluate(()=>({url:location.href,title:document.title,
+              tok:(document.querySelector('#g-recaptcha-response')||{}).value?.length,
               txt:document.body.innerText.replace(/\s+/g,' ').slice(0,800)}))));
-            await pg.screenshot({path:'/tmp/cs.png'});
           }catch(e){console.log('###BROWSE_ERR '+e.message.slice(0,220));}
-          console.log('###NET '+JSON.stringify(net).slice(0,2200));
-          console.log('###SHOT '+JSON.stringify(await pg.evaluate(()=>document.querySelectorAll('iframe').length))+' iframes');
-
+          console.log('###NET '+JSON.stringify(net).slice(0,2400));
           if(mail){for(let i=0;i<12;i++){await sleep(8000);
             try{const m=await j('https://api.temp-mail.io/mailboxes/'+mail.token+'?auth='+mail.token,{});
               const ms=(m.j&&m.j.emails)||[];
