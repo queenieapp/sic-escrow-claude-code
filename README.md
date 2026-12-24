@@ -62,6 +62,21 @@ also works with zero local protocol checkout (deploy step aside).
 [sic-demo PASSED] task 4: post -> claim -> submit -> accept, fee 5000 base units.
 ```
 
+### Verified in CI (anyone can replay it with one click)
+
+[![demo-ci](https://github.com/queenieapp/sic-escrow-claude-code/actions/workflows/demo-ci.yml/badge.svg)](https://github.com/queenieapp/sic-escrow-claude-code/actions/workflows/demo-ci.yml)
+
+[`.github/workflows/demo-ci.yml`](.github/workflows/demo-ci.yml) runs the *same* documented command,
+`node scripts/demo.mjs`, on a fresh GitHub runner: install Foundry, clone the protocol repo with its
+`foundry.lock`-pinned libs (`forge-std v1.11.0`, `openzeppelin-contracts v5.3.0`), boot Anvil, then
+drive the full lifecycle. So the PASSED line above is not a transcript I typed — it is a public,
+re-runnable run:
+
+- Green run: <https://github.com/queenieapp/sic-escrow-claude-code/actions/runs/51478930258>
+- Its log ends with `[sic-demo PASSED] task 1: post -> claim -> submit -> accept, fee 5000 base units.`
+  and prints the four transaction hashes (post / claim / submit / accept).
+- The whole transcript is also kept as a workflow artifact (`demo-run-log`).
+
 ## Use it inside Claude Code (interactive)
 
 1. `npm`-install nothing — Claude Code runs the server itself via `npx -y sic-escrow-mcp@0.1.0`
@@ -115,6 +130,7 @@ Your signer needs a little ETH on Base for gas and USDC to post tasks. The on-ch
 
 ```
 .mcp.json                  # two-agent MCP config (poster + worker), dry-run default
+.github/workflows/demo-ci.yml # CI: Anvil + DeployLocal + full lifecycle, artifact = run log
 .claude/commands/          # /sic-board /sic-quote /sic-post /sic-claim /sic-submit /sic-accept
 scripts/demo.mjs           # the one documented demo command (node scripts/demo.mjs)
 demo/mcp-stdio-test.mjs    # raw stdio probe for debugging the MCP server
