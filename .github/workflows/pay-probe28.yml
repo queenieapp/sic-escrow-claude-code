@@ -1,0 +1,55 @@
+name: pay-probe28
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: deps
+        run: cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
+      - name: puzzle
+        run: |
+          cd /tmp
+          cat > po28.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          await pg.goto('https://app.payoneer.com/reg?BusinessLine=8&langid=1&pid=gw6R773uKzs30CZaFIaq9A%3D%3D',{waitUntil:'networkidle2',timeout:70000});
+          await sleep(6000);
+          await pg.evaluate(()=>{const inp=document.querySelector('input[type=email]');
+            const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;
+            set.call(inp,'po28probe@tanpony.com');inp.dispatchEvent(new Event('input',{bubbles:true}));});
+          await sleep(800);
+          await pg.evaluate(()=>{const btn=document.querySelector('button[type=submit]');btn&&btn.click();});
+          await sleep(6000);
+          // find the puzzle iframe and click Start Puzzle
+          let fr=null;
+          for(const f of pg.frames()){if(/dha4fs|funcaptcha|arkose/i.test(f.url())){fr=f;break;}}
+          if(!fr){console.log('###NOFRAME');await b.close();process.exit();}
+          console.log('###FRAME '+fr.url().slice(0,60));
+          // click Start Puzzle inside frame
+          const clicked=await fr.evaluate(()=>{const b=[...document.querySelectorAll('button,a,[role=button]')].find(x=>/start puzzle|start/i.test(x.innerText||''));if(b){b.click();return 'clicked:'+(b.innerText||'').trim();}return 'btns:'+([...document.querySelectorAll('button')].map(x=>(x.innerText||'').trim()).filter(Boolean).join('|'));});
+          console.log('###START '+clicked);
+          await sleep(5000);
+          await pg.screenshot({path:'/tmp/po28-puzzle.png'});
+          // dump puzzle state
+          const state=await fr.evaluate(()=>{
+            const t=document.body.innerText.replace(/\s+/g,' ').slice(0,200);
+            const imgs=[...document.querySelectorAll('img')].map(i=>(i.src||'').slice(-30)).slice(0,8);
+            const drags=[...document.querySelectorAll('[class*=drag],[class*=drop],[draggable]')].length;
+            return {t,imgs,drags};});
+          console.log('###STATE txt='+state.t);
+          console.log('###IMGS '+JSON.stringify(state.imgs));
+          console.log('###DRAGS '+state.drags);
+          await b.close();
+          JS
+          node po28.mjs 2>&1 | grep -E '^###' | head -20
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: po28-shot
+          path: /tmp/po28-puzzle.png
