@@ -14,7 +14,7 @@ jobs:
         run: cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
       - name: solve
         env:
-          TAG: s4
+          TAG: s5
           GT: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd /tmp
@@ -31,20 +31,25 @@ jobs:
           const DIR='work/solve/'+TAG+'/';
           const API='https://api.github.com/repos/queenieapp/sic-escrow-claude-code/contents/';
           const H={'Authorization':'Bearer '+TOK,'Accept':'application/vnd.github+json','User-Agent':'po'};
+          let PSEQ=0;
+          async function plog(ev){PSEQ++;await putOneNoRetry('pl'+PSEQ+'.json',Buffer.from(JSON.stringify(ev)).toString('base64'),'pl');}
+          async function putOneNoRetry(name,contentB64,msg){
+            try{
+              let sha;
+              const g=await fetch(API+DIR+name+'?ref=main',{headers:H});
+              if(g.status===200){sha=(await g.json()).sha;}
+              const r=await fetch(API+DIR+name,{method:'PUT',headers:{...H,'Content-Type':'application/json'},
+                body:JSON.stringify({message:msg,content:contentB64,branch:'main',sha})});
+              return r.status;
+            }catch(e){return 0;}
+          }
           async function putOne(name,contentB64,msg){
-            for(let t=0;t<4;t++){
-              try{
-                let sha;
-                const g=await fetch(API+DIR+name+'?ref=main',{headers:H});
-                if(g.status===200){sha=(await g.json()).sha;}
-                const r=await fetch(API+DIR+name,{method:'PUT',headers:{...H,'Content-Type':'application/json'},
-                  body:JSON.stringify({message:msg,content:contentB64,branch:'main',sha})});
-                if(r.status===201||r.status===200)return r.status;
-                const tb=(await r.text()).slice(0,80);
-                console.log('###PUTERR '+name+' '+r.status+' '+tb);
-                return r.status;
-              }catch(e){console.log('###PUTERR '+name+' '+String(e).slice(0,60));}
-              await sleep(4000);
+            for(let t=0;t<6;t++){
+              const st=await putOneNoRetry(name,contentB64,msg);
+              if(st===200||st===201)return st;
+              console.log('###PUTERR '+name+' '+st+' try'+t);
+              await plog({ev:'puterr',name,st,try:t});
+              await sleep(3000);
             }
             return 0;
           }
@@ -140,7 +145,7 @@ jobs:
                 shots.push(await pg.screenshot({clip:CLIP,type:'jpeg',quality:72}));
               }
               let idx=4;
-              for(let k=0;k<5;k++){console.log('###SHOTSIZE r'+r+' c'+k+' '+shots[k].length);await putFile('r'+r+'-c'+k+'.jpg',shots[k].toString('base64'),'shot r'+r+' c'+k);}
+              for(let k=0;k<5;k++){console.log('###SHOTSIZE r'+r+' c'+k+' '+shots[k].length);await plog({ev:'shotsize',r,k,len:shots[k].length});await putFile('r'+r+'-c'+k+'.jpg',shots[k].toString('base64'),'shot r'+r+' c'+k);}
               shots.forEach((s,k)=>console.log('###B64 r'+r+' c'+k+' '+s.toString('base64')));
               console.log('###SWEEPDONE r'+r);
               await state({phase:'sweepdone',r,urls});
