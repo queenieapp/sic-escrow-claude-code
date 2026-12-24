@@ -7,10 +7,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: browser-actions/setup-chrome@v1
       - run: npm init -y && npm i puppeteer-core@23
-      - name: mastodon-probe
+      - name: mastodon-signup
         run: |
           CHROME=$(find /opt/hostedtoolcache/setup-chrome -name chrome -type f 2>/dev/null | head -1)
-          echo "CHROME=$CHROME"
           export CHROME_PATH="$CHROME"
           cat > probe.mjs <<'PROBE'
           import puppeteer from 'puppeteer-core';
@@ -21,49 +20,79 @@ jobs:
           const pg=await b.newPage();
           await pg.setViewport({width:1366,height:900});
           await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});});
-          // try joinmastodon.org first to find an instance
-          await pg.goto('https://joinmastodon.org/',{waitUntil:'domcontentloaded',timeout:60000});
-          await sleep(5000);
-          const jm=await pg.evaluate(()=>({url:location.href.slice(0,80),t:document.body.innerText.replace(/\s+/g,' ').slice(0,300)}));
-          console.log('###JOINMASTODON '+JSON.stringify(jm));
-          // try a popular instance directly: mastodon.social
-          await pg.goto('https://mastodon.social/',{waitUntil:'domcontentloaded',timeout:60000});
-          await sleep(5000);
-          const ms=await pg.evaluate(()=>({url:location.href.slice(0,80),t:document.body.innerText.replace(/\s+/g,' ').slice(0,300),inputs:[...document.querySelectorAll('input')].map(i=>({type:i.type,name:i.name,ph:i.placeholder})).slice(0,10)}));
-          console.log('###MASTODON_SOCIAL '+JSON.stringify(ms));
-          // try signup page
           await pg.goto('https://mastodon.social/auth/sign_up',{waitUntil:'domcontentloaded',timeout:60000});
           await sleep(8000);
-          const su=await pg.evaluate(()=>({url:location.href.slice(0,80),t:document.body.innerText.replace(/\s+/g,' ').slice(0,400),inputs:[...document.querySelectorAll('input')].map(i=>({type:i.type,name:i.name,ph:i.placeholder})).slice(0,10),iframes:[...document.querySelectorAll('iframe')].map(f=>(f.src||'').slice(0,60)).slice(0,5)}));
-          console.log('###SIGNUP_PAGE '+JSON.stringify(su));
-          // if there's a form, try filling
-          if(su.inputs.length>0){
-            // try email field
-            const emailField=su.inputs.find(i=>i.type==='email'||i.name==='email'||i.ph?.match(/email/i));
-            if(emailField){
-              console.log('###HAS_EMAIL_FIELD');
-              await pg.evaluate(()=>{const e=document.querySelector('input[type="email"],input[name="email"]');if(e)e.focus();});
-              await pg.keyboard.type('vera_quinn_vq@tutamail.com',{delay:60});
-              await sleep(500);
-              // username
-              await pg.evaluate(()=>{const u=document.querySelector('input[name="username"],input[name="user[username]"]');if(u)u.focus();});
+          // STEP 1: Accept rules — click the continue/accept button
+          const step1=await pg.evaluate(()=>{
+            const t=document.body.innerText.replace(/\s+/g,' ').slice(0,200);
+            // find buttons/links
+            const btns=[...document.querySelectorAll('button,a')].map(b=>({tag:b.tagName,text:(b.innerText||'').trim().slice(0,40),href:(b.href||'').slice(0,60)})).filter(b=>b.text);
+            return{t,btns:btns.slice(0,15)};
+          });
+          console.log('###STEP1 '+JSON.stringify(step1));
+          // click "Accept rules" or similar
+          await pg.evaluate(()=>{
+            const bs=[...document.querySelectorAll('button,a')].find(b=>/accept|rules|continue|next|agree/i.test(b.innerText||''));
+            bs?.click();
+          });
+          await sleep(5000);
+          // STEP 2: Your details
+          const step2=await pg.evaluate(()=>{
+            const t=document.body.innerText.replace(/\s+/g,' ').slice(0,300);
+            const inputs=[...document.querySelectorAll('input')].map(i=>({type:i.type,name:i.name,ph:i.placeholder,id:i.id})).slice(0,10);
+            return{url:location.href.slice(0,80),t,inputs};
+          });
+          console.log('###STEP2 '+JSON.stringify(step2));
+          // fill username, email, password
+          if(step2.inputs.length>1){
+            // username
+            const userInp=step2.inputs.find(i=>i.name==='user[username]'||i.name==='username'||i.type==='text');
+            if(userInp){
+              await pg.evaluate(()=>{const u=document.querySelector('input[name="user[username]"],input[name="username"],input[type="text"]');if(u)u.focus();});
               await pg.keyboard.type('vera_quinn_vq',{delay:60});
               await sleep(500);
-              // password
-              await pg.evaluate(()=>{const p=document.querySelector('input[type="password"]');if(p)p.focus();});
+            }
+            // email
+            const emailInp=step2.inputs.find(i=>i.type==='email'||i.name==='user[email]');
+            if(emailInp){
+              await pg.evaluate(()=>{const e=document.querySelector('input[type="email"],input[name="user[email]"]');if(e)e.focus();});
+              await pg.keyboard.type('vera_quinn_vq@tutamail.com',{delay:60});
+              await sleep(500);
+            }
+            // password
+            await pg.evaluate(()=>{const p=document.querySelector('input[type="password"]');if(p)p.focus();});
+            await pg.keyboard.type('Vq2026Mast!',{delay:60});
+            await sleep(500);
+            // confirm password if exists
+            const pwds=step2.inputs.filter(i=>i.type==='password');
+            if(pwds.length>1){
+              await pg.evaluate(()=>{const p=[...document.querySelectorAll('input[type="password"]')];if(p[1])p[1].focus();});
               await pg.keyboard.type('Vq2026Mast!',{delay:60});
               await sleep(500);
-              // submit
-              await pg.evaluate(()=>{const bs=[...document.querySelectorAll('button')].find(b=>/sign up|register|create/i.test(b.innerText||'')&&!b.disabled);bs?.click();});
-              await sleep(10000);
-              const after=await pg.evaluate(()=>({url:location.href.slice(0,80),t:document.body.innerText.replace(/\s+/g,' ').slice(0,300)}));
-              console.log('###AFTER_SUBMIT '+JSON.stringify(after));
             }
+            // locale/timezone if selects
+            const selects=await pg.evaluate(()=>[...document.querySelectorAll('select')].map(s=>({name:s.name,id:s.id})));
+            console.log('###SELECTS '+JSON.stringify(selects));
+            // check terms checkbox
+            await pg.evaluate(()=>{const cb=document.querySelector('input[type="checkbox"]');if(cb)cb.click();});
+            await sleep(500);
+            // submit
+            const chk=await pg.evaluate(()=>{
+              const u=document.querySelector('input[name="user[username]"],input[name="username"]');
+              const e=document.querySelector('input[type="email"],input[name="user[email]"]');
+              const p=document.querySelector('input[type="password"]');
+              return{user:u?.value,email:e?.value,pwLen:p?.value?.length};
+            });
+            console.log('###FORM_FILLED '+JSON.stringify(chk));
+            await pg.evaluate(()=>{const bs=[...document.querySelectorAll('button,input[type="submit"]')].find(b=>/sign up|register|create|next|continue/i.test(b.innerText||b.value||'')&&!b.disabled);bs?.click();});
+            await sleep(12000);
+            const after=await pg.evaluate(()=>({url:location.href.slice(0,80),t:document.body.innerText.replace(/\s+/g,' ').slice(0,400)}));
+            console.log('###AFTER_SUBMIT '+JSON.stringify(after));
           }
           await pg.screenshot({path:'/tmp/mastodon-result.png'}).catch(()=>{});
           await b.close();
           PROBE
-          node probe.mjs 2>&1 | head -30
+          node probe.mjs 2>&1 | head -40
       - uses: actions/upload-artifact@v4
         if: always()
         with:
