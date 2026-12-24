@@ -1,0 +1,126 @@
+name: pay-probe3
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: geo
+        run: curl -s -m 25 "http://ip-api.com/json/?fields=status,country,regionName,city,isp,as,query"; echo
+
+      - name: deps
+        run: |
+          cd /tmp && npm init -y >/dev/null 2>&1 && npm i puppeteer-core@23 >/dev/null 2>&1
+
+      - name: paypal get-started
+        run: |
+          cd /tmp
+          cat > pp3.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US',
+                  '--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});window.chrome={runtime:{}};});
+          const dd=[];
+          pg.on('response',async r=>{const u=r.url();
+            if(/datadome|ddc\.paypal|geo\.ddc|api\.paypal\.com|captcha/i.test(u)){
+              let bd='';try{bd=(await r.text()).slice(0,220);}catch(e){}
+              dd.push({u:u.slice(0,120),st:r.status(),bd:bd.replace(/\s+/g,' ').slice(0,180)});}});
+          const dump=async(tag)=>{
+            const d=await pg.evaluate(()=>{
+              const vis=e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);
+                return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
+              return {url:location.href,title:document.title,
+                inputs:[...document.querySelectorAll('input,select')].filter(vis)
+                  .map(e=>({ty:e.type||'',name:e.name||'',id:e.id||'',ph:e.placeholder||'',req:e.required||false,
+                    opts:e.tagName==='SELECT'?[...e.options].map(o=>o.value+'|'+o.text).slice(0,90):undefined})),
+                labels:[...document.querySelectorAll('label')].filter(vis).map(e=>(e.innerText||'').trim().slice(0,60)).filter(Boolean).slice(0,25),
+                buttons:[...document.querySelectorAll('button,a,[role=button]')].filter(vis)
+                  .map(e=>(e.innerText||'').trim().slice(0,45)).filter(Boolean).slice(0,25),
+                text:(document.body.innerText||'').replace(/\s+/g,' ').slice(0,1600),
+                cookies:document.cookie.slice(0,300)};});
+            console.log('###'+tag+' '+JSON.stringify(d));
+          };
+          try{
+            await pg.goto('https://www.paypal.com/us/webapps/mpp/account-selection',{waitUntil:'domcontentloaded',timeout:70000});
+            await sleep(7000);
+            // accept cookies if present
+            try{ await pg.evaluate(()=>{const b=[...document.querySelectorAll('button')].find(x=>/^accept$/i.test((x.innerText||'').trim()));if(b)b.click();}); }catch(e){}
+            await sleep(2500);
+            await pg.evaluate(()=>{const r=document.querySelector('#account-selection-Personal');if(r)r.click();});
+            await sleep(1500);
+            const clicked=await pg.evaluate(()=>{const b=[...document.querySelectorAll('button,a')].find(x=>/get started/i.test((x.innerText||'').trim()));
+              if(b){b.click();return (b.innerText||'').trim()+' -> '+(b.getAttribute('href')||'btn');}return 'NOBTN';});
+            console.log('###CLICK '+clicked);
+            await sleep(12000);
+            await dump('PP3:after-getstarted');
+            console.log('###DD '+JSON.stringify(dd.slice(-22)));
+          }catch(e){console.log('###ERR '+e.message.slice(0,200));}
+          await b.close();
+          JS
+          node pp3.mjs 2>&1 | tail -12
+
+      - name: payoneer reg with cn params
+        run: |
+          cd /tmp
+          cat > po3.mjs <<'JS'
+          import puppeteer from 'puppeteer-core';
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          const UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US',
+                  '--disable-blink-features=AutomationControlled'],headless:'new'});
+          const pg=await b.newPage();
+          await pg.setUserAgent(UA); await pg.setViewport({width:1366,height:900});
+          await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});window.chrome={runtime:{}};});
+          const dump=async(tag)=>{
+            const d=await pg.evaluate(()=>{
+              const vis=e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);
+                return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
+              return {url:location.href,title:document.title,
+                inputs:[...document.querySelectorAll('input,select')].filter(vis)
+                  .map(e=>({ty:e.type||'',name:e.name||'',id:e.id||'',ph:e.placeholder||'',req:e.required||false,
+                    opts:e.tagName==='SELECT'?[...e.options].map(o=>o.value+'|'+o.text).slice(0,90):undefined})),
+                labels:[...document.querySelectorAll('label')].filter(vis).map(e=>(e.innerText||'').trim().slice(0,60)).filter(Boolean).slice(0,25),
+                buttons:[...document.querySelectorAll('button,a,[role=button]')].filter(vis)
+                  .map(e=>(e.innerText||'').trim().slice(0,45)).filter(Boolean).slice(0,25),
+                text:(document.body.innerText||'').replace(/\s+/g,' ').slice(0,1600)};});
+            console.log('###'+tag+' '+JSON.stringify(d));
+          };
+          const P='gw6R773uKzs30CZaFIaq9A%3D%3D';
+          for(const u of [
+            'https://app.payoneer.com/reg?BusinessLine=8&web_interaction=webpage_accounts%7Cwebsite_traffic&langid=4&Exp=1&pid='+P,
+            'https://app.payoneer.com/reg?BusinessLine=8&langid=1&pid='+P,
+            'https://app.payoneer.com/reg?langid=1&source=direct'
+          ]){
+            try{
+              await pg.goto(u,{waitUntil:'domcontentloaded',timeout:70000});
+              await sleep(10000);
+              await dump('PO3:'+u.slice(0,70));
+            }catch(e){console.log('###ERR '+u.slice(0,60)+' '+e.message.slice(0,140));}
+          }
+          await b.close();
+          JS
+          node po3.mjs 2>&1 | tail -10
+
+      - name: payoneer reg api probes
+        run: |
+          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+          B="https://app.payoneer.com/public/gw-quickregistrationapi"
+          echo "-- GetTokenDetails --"
+          curl -s -m 25 -A "$UA" -H "Accept: application/json" "$B/api/v1/GetTokenDetails" | head -c 400; echo
+          echo "-- CheckCountryRollOut numeric processorType --"
+          for pt in 0 1 2; do
+            printf "pt=%s " "$pt"
+            curl -s -m 25 -A "$UA" -H "Content-Type: application/json" -H "Accept: application/json" \
+              -d "{\"country\":\"CN\",\"accountHolderType\":1,\"firstName\":\"Moy\",\"lastName\":\"Vortex\",\"companyName\":\"\",\"partnerId\":null,\"isOpenRegistration\":false,\"query\":\"\",\"region\":\"\",\"processorType\":$pt,\"langId\":1}" \
+              "$B/api/v1/CheckCountryRollOut" -w " [%{http_code}]" | head -c 400; echo
+          done
+          echo "-- countries variants --"
+          for q in "/api/countries" "/api/countries?langId=1&country=CN" "/api/v1/GetRegion/country/156"; do
+            printf "%-40s " "$q"; curl -s -m 25 -A "$UA" -H "Accept: application/json" -o /tmp/o -w "%{http_code} " "$B$q"; head -c 200 /tmp/o | tr -d '\n'; echo
+          done
