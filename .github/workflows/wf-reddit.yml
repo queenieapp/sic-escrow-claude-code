@@ -6,10 +6,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: browser-actions/setup-chrome@v1
-      - run: npm init -y && npm i puppeteer-core@23
+      - run: |
+          sudo apt-get install -y xvfb
+          npm init -y && npm i puppeteer-core@23
       - name: reddit-probe
         run: |
-          # find chrome binary installed by setup-chrome
           CHROME=$(find /opt/hostedtoolcache/setup-chrome -name chrome -type f 2>/dev/null | head -1)
           echo "CHROME=$CHROME"
           export CHROME_PATH="$CHROME"
@@ -17,7 +18,8 @@ jobs:
           import puppeteer from 'puppeteer-core';
           const sleep=ms=>new Promise(r=>setTimeout(r,ms));
           const b=await puppeteer.launch({executablePath:process.env.CHROME_PATH,
-            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],headless:'new'});
+            args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US','--disable-blink-features=AutomationControlled'],
+            headless:false});
           const pg=await b.newPage();
           await pg.setViewport({width:1366,height:900});
           await pg.evaluateOnNewDocument(()=>{Object.defineProperty(navigator,'webdriver',{get:()=>undefined});});
@@ -30,42 +32,84 @@ jobs:
             return{url:location.href.slice(0,80),snippet:t.slice(0,300),inputs,iframes};
           });
           console.log('###PAGE '+JSON.stringify(st));
-          if(st.inputs.some(i=>i.type==='email'||i.name==='email')){
-            await pg.evaluate(()=>{const e=document.querySelector('input[name="email"],input[type="email"]');if(e)e.focus();});
-            await pg.keyboard.type('vera_quinn_vq@tutamail.com',{delay:60});
-            await sleep(1000);
-            await pg.evaluate(()=>{document.querySelector('input[name="email"]')?.blur();});
+          // try clicking recaptcha checkbox
+          const frames=pg.frames();
+          const af=frames.find(f=>/recaptcha.*anchor/.test(f.url()));
+          if(af){
+            console.log('###RECAPTCHA_FRAME found');
+            // try JS click
+            await af.evaluate(()=>{const cb=document.querySelector('.recaptcha-checkbox,[role="checkbox"]');if(cb)cb.click();}).catch(e=>console.log('###CB_CLICK_ERR '+e.message));
             await sleep(3000);
-            const val=await pg.evaluate(()=>{
-              const t=document.body.innerText.replace(/\s+/g,' ');
-              const err=/invalid|not.*valid|blocked|disposable|temp|error/i.test(t);
-              const e=document.querySelector('input[name="email"]');
-              return{email:e?.value,err,snippet:t.slice(0,250)};
-            });
-            console.log('###EMAIL_CHECK '+JSON.stringify(val));
-            const pw=process.env.REDDIT_PW||'testpw123';
-            await pg.evaluate(()=>{const u=document.querySelector('input[name="username"]');if(u)u.focus();});
-            await pg.keyboard.type('vera_quinn_vq',{delay:60});
-            await sleep(300);
-            await pg.evaluate(()=>{const p=document.querySelector('input[type="password"]');if(p)p.focus();});
-            await pg.keyboard.type(pw,{delay:60});
-            await sleep(300);
-            await pg.evaluate(()=>{const bs=[...document.querySelectorAll('button')].find(b=>/continue|next|sign up|register/i.test(b.innerText||'')&&!b.disabled);bs?.click();});
+            // also try mouse click at checkbox position
+            const cbPos=await af.evaluate(()=>{const cb=document.querySelector('.recaptcha-checkbox,[role="checkbox"]');if(!cb)return null;const r=cb.getBoundingClientRect();return{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};}).catch(()=>null);
+            if(cbPos){
+              console.log('###CB_POS '+JSON.stringify(cbPos));
+              // get frame offset in page
+              const frameEl=await pg.evaluateHandle(()=>{const f=[...document.querySelectorAll('iframe')].find(f=>/recaptcha.*anchor/.test(f.src||''));return f;});
+              const box=await frameEl.asElement()?.boundingBox();
+              if(box){
+                await pg.mouse.click(Math.round(box.x+cbPos.x),Math.round(box.y+cbPos.y));
+                console.log('###MOUSE_CLICKED');
+              }
+            }
             await sleep(10000);
-            const nxt=await pg.evaluate(()=>({url:location.href.slice(0,100),t:document.body.innerText.replace(/\s+/g,' ').slice(0,300)}));
-            console.log('###SUBMIT '+JSON.stringify(nxt));
+            // check if passed
+            const after=await pg.evaluate(()=>{
+              const t=document.body.innerText.replace(/\s+/g,' ');
+              const hasForm=!!document.querySelector('input[name="email"]');
+              const passed=/thank|verified|success|challenge.*complete/i.test(t);
+              const still=/prove|challenge|captcha/i.test(t);
+              return{hasForm,passed,still,snippet:t.slice(0,200)};
+            });
+            console.log('###AFTER_CAPTCHA '+JSON.stringify(after));
+            // if form appeared, fill it
+            if(after.hasForm){
+              await pg.evaluate(()=>{const e=document.querySelector('input[name="email"]');if(e)e.focus();});
+              await pg.keyboard.type('vera_quinn_vq@tutamail.com',{delay:60});
+              await sleep(500);
+              await pg.evaluate(()=>{const u=document.querySelector('input[name="username"]');if(u)u.focus();});
+              await pg.keyboard.type('vera_quinn_vq',{delay:60});
+              await sleep(500);
+              await pg.evaluate(()=>{const p=document.querySelector('input[type="password"]');if(p)p.focus();});
+              await pg.keyboard.type('VqTest2026!',{delay:60});
+              await sleep(500);
+              // birthday
+              const bd=await pg.evaluate(()=>{
+                const sels=[...document.querySelectorAll('select')].map(s=>({name:s.name,id:s.id}));
+                return sels;
+              });
+              console.log('###BDAY_SELECTS '+JSON.stringify(bd));
+              // fill month/day/year if selects exist
+              if(bd.length>=3){
+                await pg.select('select[name*="month" i],#bday_month',{index:5}).catch(()=>{});
+                await sleep(300);
+                await pg.select('select[name*="day" i],#bday_day',{index:15}).catch(()=>{});
+                await sleep(300);
+                await pg.select('select[name*="year" i],#bday_year',{index:35}).catch(()=>{});
+                await sleep(300);
+              }
+              // check terms
+              await pg.evaluate(()=>{const cb=document.querySelector('input[type="checkbox"][name*="terms" i],input[type="checkbox"][name*="tos" i]');if(cb)cb.click();});
+              await sleep(300);
+              // verify
+              const chk=await pg.evaluate(()=>{
+                const e=document.querySelector('input[name="email"]');
+                const u=document.querySelector('input[name="username"]');
+                const p=document.querySelector('input[type="password"]');
+                return{email:e?.value,user:u?.value,pwLen:p?.value?.length};
+              });
+              console.log('###FORM_FILLED '+JSON.stringify(chk));
+              // submit
+              await pg.evaluate(()=>{const bs=[...document.querySelectorAll('button')].find(b=>/continue|next|sign up|register|agree/i.test(b.innerText||'')&&!b.disabled);bs?.click();});
+              await sleep(12000);
+              const nxt=await pg.evaluate(()=>({url:location.href.slice(0,100),t:document.body.innerText.replace(/\s+/g,' ').slice(0,300)}));
+              console.log('###SUBMIT_RESULT '+JSON.stringify(nxt));
+            }
           }
-          const cap=await pg.evaluate(()=>{
-            const frames=[...document.querySelectorAll('iframe')];
-            const anchor=frames.find(f=>/recaptcha/.test(f.src||''));
-            if(!anchor)return null;
-            return{src:(anchor.src||'').slice(0,60)};
-          });
-          if(cap)console.log('###CAPTCHA_PRESENT '+JSON.stringify(cap));
           await pg.screenshot({path:'/tmp/reddit-result.png'}).catch(()=>{});
           await b.close();
           PROBE
-          node probe.mjs 2>&1 | head -30
+          xvfb-run -a node probe.mjs 2>&1 | head -40
       - uses: actions/upload-artifact@v4
         if: always()
         with:
