@@ -4,7 +4,7 @@ jobs:
   reg:
     runs-on: ubuntu-latest
     steps:
-    - name: register (recursive shadow search + fresh render)
+    - name: register (fresh render, multi-path token)
       run: |
         mkdir -p /tmp/pp && cd /tmp/pp
         npm init -y >/dev/null 2>&1
@@ -33,126 +33,105 @@ jobs:
           set('#user_email','vera_quinn_vq@tutamail.com');
           const tos=document.querySelector('input[name="terms_of_service"]'); if(tos) tos.checked=true;
         });
-        console.log('FILLED');
         const sitekey=await pg.evaluate(()=>document.querySelector('.g-recaptcha').dataset.sitekey);
         console.log('SITEKEY:'+sitekey);
         try{
           await pg.waitForFunction(()=>{const i=document.querySelector('#registerform input[name="_reCaptcha_v3_token"]');return i && i.value.length>100;},{timeout:30000});
           console.log('V3:ok');
         }catch(e){ console.log('V3 WAIT FAIL'); }
-        const widget=await pg.$('.g-recaptcha');
-        if(widget) await widget.evaluate(el=>el.scrollIntoView({block:'center'}));
-        // wait for anchor render
-        let grew=false;
-        for(let i=0;i<15;i++){
-          await new Promise(r=>setTimeout(r,1000));
-          for(const f of pg.frames()){
-            let u=''; try{u=f.url();}catch(e){continue;}
-            if(u.includes('/anchor') && u.includes(sitekey)){
-              const n=await f.evaluate(()=>document.body?document.body.innerHTML.length:-1).catch(()=>-1);
-              if(n>1000){ grew=true; console.log('ANCHOR-RENDERED len='+n+' at '+(i+1)+'s'); }
-            }
-          }
-          if(grew) break;
-        }
-        if(!grew) console.log('ANCHOR-NEVER-RENDERED');
-        await new Promise(r=>setTimeout(r,2000));
-        // RECURSIVE shadow-piercing search in EVERY frame for checkbox-like elements
-        const searchFn=(sel)=>{
-          const sels=sel.split('|');
-          let out=[];
-          const walk=(root)=>{
-            for(const el of root.querySelectorAll('*')){
-              for(const s of sels){
-                let m=false;
-                try{ m = s.startsWith('.') ? el.classList.contains(s.slice(1)) : (s.startsWith('[') ? el.matches(s) : el.matches(s)); }catch(e){}
-                if(m){ const rc=el.getBoundingClientRect(); out.push({sel:s,tag:el.tagName,cls:(el.className&&el.className.toString?el.className.toString():'').slice(0,40),x:rc.x,y:rc.y,w:rc.width,h:rc.height}); }
-              }
-              if(el.shadowRoot) walk(el.shadowRoot);
-            }
-          };
-          const bd=document.body; if(bd) walk(bd);
-          return out;
-        };
-        let hit=null;
-        for(const f of pg.frames()){
-          try{
-            const res=await f.evaluate(searchFn,'.recaptcha-checkbox|[role="checkbox"]|#recaptcha-anchor|.recaptcha-checkbox-border|.recaptcha-checkbox-runner|.recaptcha-checkbox-checkmark|div[tabindex="0"]');
-            if(res && res.length){ console.log('RSEARCH frame='+(f.url().slice(0,50)||'blank')+': '+JSON.stringify(res).slice(0,500)); if(!hit) hit={f,res}; }
-          }catch(e){}
-        }
-        if(!hit) console.log('RSEARCH:NOTHING');
-        let got=null;
-        if(hit){
-          const el=hit.res.find(r=>r.w>5&&r.h>5)||hit.res[0];
-          console.log('USING sel='+el.sel+' tag='+el.tag+' cls='+el.cls+' w='+el.w);
-          try{
-            const fe=await hit.f.frameElement();
-            const fb=await fe.boundingBox();
-            if(fb){ await pg.mouse.click(fb.x+el.x+el.w/2,fb.y+el.y+el.h/2); console.log('CLICKED:mouse at '+Math.round(fb.x+el.x+el.w/2)+','+Math.round(fb.y+el.y+el.h/2)); }
-            else console.log('FB-NULL');
-          }catch(e){ console.log('CLICK-ERR:'+e.message.slice(0,60)); }
-          for(let i=0;i<25;i++){
-            await new Promise(r=>setTimeout(r,1000));
-            const st=await pg.evaluate(()=>{
-              const ta=document.querySelector('#registerform textarea[name="g-recaptcha-response"],#registerform input[name="g-recaptcha-response"]');
-              return ta?ta.value.length:0;
-            }).catch(()=>0);
-            if(st>100){ got=st; console.log('TA-TOK len='+st+' at '+(i+1)+'s'); break; }
-          }
-          console.log('POLL-END got='+got);
-        }
-        // FALLBACK: fresh render with callback
-        if(!got){
-          console.log('FALLBACK-RENDER');
-          try{
-            const wid=await pg.evaluate((sk)=>{
-              let d=document.getElementById('freshw'); if(!d){ d=document.createElement('div'); d.id='freshw'; d.style.cssText='width:302px;height:78px;margin:20px;'; document.body.appendChild(d); }
-              window.__cb=null;
-              return grecaptcha.render(d,{sitekey:sk,callback:(t)=>{window.__cb=t;},size:'normal'});
-            },sitekey);
-            console.log('RENDERED wid='+wid);
-            await new Promise(r=>setTimeout(r,4000));
-            let fh=null;
-            for(const f of pg.frames()){
-              try{
-                const u=f.url(); if(!u.includes(sitekey)) continue;
-                const res=await f.evaluate(searchFn,'.recaptcha-checkbox|[role="checkbox"]|.recaptcha-checkbox-runner');
-                if(res&&res.length){ console.log('FRESH-FRAME search on '+(u.slice(0,50))+': '+JSON.stringify(res).slice(0,400)); if(!fh) fh={f,res}; }
-              }catch(e){}
-            }
-            if(fh){
-              const el=fh.res.find(r=>r.w>5&&r.h>5)||fh.res[0];
-              const fe=await fh.f.frameElement(); const fb=await fe.boundingBox();
-              if(fb){ await pg.mouse.click(fb.x+el.x+el.w/2,fb.y+el.y+el.h/2); console.log('FRESH-CLICKED sel='+el.sel); }
-              for(let i=0;i<25;i++){
-                await new Promise(r=>setTimeout(r,1000));
-                const cb=await pg.evaluate(()=>window.__cb?window.__cb.length:0).catch(()=>0);
-                if(cb>100){ got=cb; console.log('CB-TOK len='+cb+' at '+(i+1)+'s'); break; }
-              }
-              console.log('FRESH-POLL-END got='+got);
-            } else console.log('FRESH-NO-CB');
-          }catch(e){ console.log('RENDER-ERR:'+e.message.slice(0,80)); }
-        }
-        const harvest=async()=>{
-          const toks=[];
+        // fresh render, visible
+        const wid=await pg.evaluate((sk)=>{
+          const d=document.createElement('div'); d.id='freshw'; d.style.cssText='width:304px;height:78px;margin:30px;'; document.body.appendChild(d);
+          window.__cb=null; window.__ex=null;
+          return grecaptcha.render(d,{sitekey:sk,callback:(t)=>{window.__cb=t;},size:'normal'});
+        },sitekey);
+        console.log('RENDERED wid='+wid);
+        await new Promise(r=>setTimeout(r,5000));
+        // find the frame containing .recaptcha-checkbox (the fresh anchor)
+        const findCbFrame=async()=>{
           for(const f of pg.frames()){
             try{
-              const d=await f.evaluate(()=>{
-                const el=document.querySelector('#recaptcha-token, textarea[name="g-recaptcha-response"], input[name="g-recaptcha-response"]');
-                return el?el.value:'';
-              });
-              if(d && d.length>100){ let u='';try{u=f.url();}catch(e){} toks.push({len:d.length,tok:d,mine:u.includes(sitekey)}); }
+              const r=await f.evaluate(()=>{const el=document.querySelector('.recaptcha-checkbox');if(!el)return null;const rc=el.getBoundingClientRect();return {x:rc.x,y:rc.y,w:rc.width,h:rc.height,cls:el.className.slice(0,80)};});
+              if(r&&r.w>5) return {f,r};
             }catch(e){}
           }
-          toks.sort((a,b)=>(b.mine?1:0)-(a.mine?1:0) || b.len-a.len);
-          return toks;
+          return null;
         };
-        const toks=await harvest();
-        console.log('HARVEST:'+toks.map(t=>(t.mine?'MINE':'other')+':'+t.len).join(' | '));
-        let useTok=null;
-        if(got){ useTok=await pg.evaluate(()=>{const ta=document.querySelector('#registerform textarea[name="g-recaptcha-response"],#registerform input[name="g-recaptcha-response"]');return ta?ta.value:null;}).catch(()=>null); }
-        if(!useTok && toks.length) useTok=toks[0].tok;
+        let cbf=await findCbFrame();
+        if(!cbf){ console.log('NO-CB-FRAME'); }
+        else console.log('CB-FRAME rect='+JSON.stringify(cbf.r)+' cls='+cbf.r.cls);
+        const stateDump=async(tag)=>{
+          if(!cbf) return;
+          try{
+            const s=await cbf.f.evaluate(()=>{
+              const el=document.querySelector('.recaptcha-checkbox');
+              const al=document.querySelector('#rc-anchor-alert');
+              const ch=document.querySelector('.recaptcha-checkbox-checked, .recaptcha-checkbox-loading, .recaptcha-checkbox-expired');
+              return JSON.stringify({cbCls:el?el.className.slice(0,100):'NONE',alert:al?al.textContent.slice(0,60):'',state:ch?ch.className.slice(0,60):'',bodyLen:document.body.innerHTML.length});
+            });
+            console.log(tag+' '+s);
+          }catch(e){ console.log(tag+' ERR:'+e.message.slice(0,50)); }
+        };
+        await stateDump('PRE-CLICK');
+        // PATH A: mouse click
+        if(cbf){
+          try{
+            const fe=await cbf.f.frameElement(); const fb=await fe.boundingBox();
+            if(fb){ await pg.mouse.click(fb.x+cbf.r.x+cbf.r.w/2,fb.y+cbf.r.y+cbf.r.h/2); console.log('A:CLICKED mouse'); }
+            else console.log('A:FB-NULL');
+          }catch(e){ console.log('A:ERR '+e.message.slice(0,60)); }
+        }
+        for(let i=0;i<12;i++){
+          await new Promise(r=>setTimeout(r,1000));
+          const cb=await pg.evaluate(()=>window.__cb?window.__cb.length:0).catch(()=>0);
+          if(cb>100){ console.log('A:CB-TOK len='+cb+' at '+(i+1)+'s'); break; }
+          if(i===4) await stateDump('A:STATE-5s');
+        }
+        let got=await pg.evaluate(()=>window.__cb?window.__cb.length:0).catch(()=>0);
+        // PATH B: keyboard focus+Enter/Space
+        if(!got && cbf){
+          console.log('B:TRY-KEYBOARD');
+          try{
+            await cbf.f.evaluate(()=>{const el=document.querySelector('.recaptcha-checkbox'); if(el){el.focus();}});
+            await pg.keyboard.press('Enter');
+            await new Promise(r=>setTimeout(r,1500));
+            await pg.keyboard.press('Space');
+            for(let i=0;i<10;i++){
+              await new Promise(r=>setTimeout(r,1000));
+              const cb=await pg.evaluate(()=>window.__cb?window.__cb.length:0).catch(()=>0);
+              if(cb>100){ console.log('B:CB-TOK len='+cb); got=cb; break; }
+            }
+            if(!got) await stateDump('B:STATE');
+          }catch(e){ console.log('B:ERR '+e.message.slice(0,60)); }
+        }
+        // PATH C: grecaptcha.execute(wid)
+        if(!got){
+          console.log('C:TRY-EXECUTE');
+          try{
+            const ex=await pg.evaluate(async(wid)=>{
+              try{ const t=await Promise.race([grecaptcha.execute(wid), new Promise(r=>setTimeout(()=>r('TIMEOUT'),15000))]); return typeof t==='string'?t:String(t); }
+              catch(e){ return 'EXERR:'+e.message; }
+            },wid);
+            console.log('C:EXEC-RESULT len='+ex.length+' head='+ex.slice(0,40));
+            if(ex.length>100 && !ex.startsWith('EXERR') && ex!=='TIMEOUT'){ window.__ex=ex; got=ex.length; }
+            const cb2=await pg.evaluate(()=>window.__cb?window.__cb.length:0).catch(()=>0);
+            if(cb2>100){ got=cb2; console.log('C:CB-AFTER-EXEC len='+cb2); }
+          }catch(e){ console.log('C:ERR '+e.message.slice(0,60)); }
+        }
+        await stateDump('POST-ALL');
+        console.log('GOT='+got);
+        // token source priority: cb > textarea > execute > harvest
+        let useTok=await pg.evaluate(()=>window.__cb||null).catch(()=>null);
+        if(!useTok) useTok=await pg.evaluate(()=>{const ta=document.querySelector('#registerform textarea[name="g-recaptcha-response"],#registerform input[name="g-recaptcha-response"]');return ta&&ta.value.length>100?ta.value:null;}).catch(()=>null);
+        if(!useTok) useTok=window.__ex||null;
+        if(!useTok){
+          for(const f of pg.frames()){
+            try{
+              const d=await f.evaluate(()=>{const el=document.querySelector('#recaptcha-token, textarea[name="g-recaptcha-response"]');return el?el.value:'';});
+              if(d&&d.length>100){ let u='';try{u=f.url();}catch(e){} if(u.includes(sitekey)){ useTok=d; console.log('HARVEST-MINE len='+d.length); break; } }
+            }catch(e){}
+          }
+        }
         if(!useTok){ console.log('NO-TOKEN'); await b.close(); process.exit(3); }
         console.log('USE-TOKEN len='+useTok.length);
         await pg.evaluate((tok)=>{
