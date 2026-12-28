@@ -4,7 +4,7 @@ jobs:
   reg:
     runs-on: ubuntu-latest
     steps:
-    - name: register (dump ALL frames incl about:blank)
+    - name: register (wait render, dump child frames, click cb)
       run: |
         mkdir -p /tmp/pp && cd /tmp/pp
         npm init -y >/dev/null 2>&1
@@ -41,51 +41,55 @@ jobs:
         const sitekey=await pg.evaluate(()=>document.querySelector('.g-recaptcha').dataset.sitekey);
         const widget=await pg.$('.g-recaptcha');
         if(widget) await widget.evaluate(el=>el.scrollIntoView({block:'center'}));
-        await new Promise(r=>setTimeout(r,4000));
-        // dump EVERY frame body
+        // wait for anchor body to grow (rendered) up to 20s
+        let grew=false;
+        for(let i=0;i<20;i++){
+          await new Promise(r=>setTimeout(r,1000));
+          for(const f of pg.frames()){
+            let u=''; try{u=f.url();}catch(e){continue;}
+            if(u.includes('/anchor') && u.includes(sitekey)){
+              const n=await f.evaluate(()=>document.body?document.body.innerHTML.length:-1).catch(()=>-1);
+              if(n>1000){ grew=true; console.log('ANCHOR-RENDERED len='+n+' at '+(i+1)+'s'); }
+            }
+          }
+          if(grew) break;
+        }
+        if(!grew) console.log('ANCHOR-NEVER-RENDERED');
+        await new Promise(r=>setTimeout(r,2000));
+        // dump all frames (now rendered)
         let fi=0;
         for(const f of pg.frames()){
           let u='',pu='';
           try{u=f.url();}catch(e){}
-          try{const pf=f.parentFrame(); if(pf&&pf!==f) pu=pf.url().slice(0,60);}catch(e){}
+          try{const pf=f.parentFrame(); if(pf&&pf!==f) pu=pf.url().slice(0,50);}catch(e){}
           let html='';
           try{
             html=await f.evaluate(()=>{
               const b=document.body; if(!b) return 'NOBODY';
               let h=b.innerHTML;
-              h=h.replace(/value="[^"]{80,}"/g,(m)=>'v="[L:'+m.length+']"');
-              h=h.replace(/src="[^"]{80,}"/g,'src="[L]"');
+              h=h.replace(/value="[^"]{60,}"/g,(m)=>'v"[L:'+m.length+']"');
+              h=h.replace(/src="[^"]{60,}"/g,'src"[L]"');
               h=h.replace(/style="[^"]*"/g,'');
-              return h.slice(0,1200);
+              h=h.replace(/ d="[^"]{40,}"/g,' d"[L]"');
+              return h.slice(0,1500);
             });
           }catch(e){ html='ERR:'+e.message.slice(0,50); }
-          console.log('F'+fi+' url='+u.slice(0,70)+' parent='+pu.slice(0,40)+'\n  HTML:'+html);
+          console.log('F'+fi+' '+u.slice(0,55)+' par='+pu.slice(0,30)+'\n  H:'+html);
           fi++;
         }
-        console.log('FRAMES-DUMPED:'+fi);
-        // watch MINE anchor body growth for 15s
-        for(const f of pg.frames()){
-          let u=''; try{u=f.url();}catch(e){continue;}
-          if(u.includes('/anchor') && u.includes(sitekey)){
-            for(let i=0;i<8;i++){
-              const n=await f.evaluate(()=>document.body?document.body.innerHTML.length:-1).catch(()=>-1);
-              console.log('ANCHOR-GROWTH '+i*2+'s len='+n);
-              await new Promise(r=>setTimeout(r,2000));
-            }
-          }
-        }
-        // find checkbox anywhere: query all frames for candidate elements
+        // find checkbox in any frame (width>0), click it
         let target=null,tname='';
         for(const f of pg.frames()){
           try{
             const r=await f.evaluate(()=>{
-              const sels=['#recaptcha-anchor','[role="checkbox"]','.recaptcha-checkbox','.recaptcha-checkbox-border','#recaptcha-anchor > div'];
-              for(const s of sels){ const el=document.querySelector(s); if(el){ const rc=el.getBoundingClientRect(); if(rc.width>0) return {sel:s,x:rc.x+rc.width/2,y:rc.y+rc.height/2,w:rc.width,h:rc.height}; } }
+              const sels=['#recaptcha-anchor','[role="checkbox"]','.recaptcha-checkbox','.recaptcha-checkbox-border','.recaptcha-checkbox-runner','div[tabindex="0"]'];
+              for(const s of sels){ const el=document.querySelector(s); if(el){ const rc=el.getBoundingClientRect(); if(rc.width>5) return {sel:s,x:rc.x+rc.width/2,y:rc.y+rc.height/2,w:rc.width,h:rc.height}; } }
               return null;
             });
-            if(r){ target=f; tname=r.sel; console.log('FOUND-CB in '+(f.url().slice(0,50)||'about:blank')+' sel='+r.sel+' rect='+JSON.stringify(r)); break; }
+            if(r){ target=f; tname=r.sel; console.log('FOUND-CB frame='+(f.url().slice(0,45)||'blank')+' sel='+r.sel+' rect='+JSON.stringify(r)); break; }
           }catch(e){}
         }
+        let got=null;
         if(target){
           try{
             const fe=await target.frameElement();
@@ -93,7 +97,6 @@ jobs:
             const r=await target.evaluate((s)=>{const el=document.querySelector(s);const rc=el.getBoundingClientRect();return {x:rc.x+rc.width/2,y:rc.y+rc.height/2};},tname);
             if(fb){ await pg.mouse.click(fb.x+r.x,fb.y+r.y); console.log('CLICKED:mouse'); }
           }catch(e){ console.log('CLICK-ERR:'+e.message.slice(0,60)); }
-          let got=null;
           for(let i=0;i<30;i++){
             await new Promise(r=>setTimeout(r,1000));
             const st=await pg.evaluate(()=>{
