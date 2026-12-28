@@ -4,7 +4,7 @@ jobs:
   reg:
     runs-on: ubuntu-latest
     steps:
-    - name: register (wait render, dump child frames, click cb)
+    - name: register (recursive shadow search + fresh render)
       run: |
         mkdir -p /tmp/pp && cd /tmp/pp
         npm init -y >/dev/null 2>&1
@@ -34,16 +34,17 @@ jobs:
           const tos=document.querySelector('input[name="terms_of_service"]'); if(tos) tos.checked=true;
         });
         console.log('FILLED');
+        const sitekey=await pg.evaluate(()=>document.querySelector('.g-recaptcha').dataset.sitekey);
+        console.log('SITEKEY:'+sitekey);
         try{
           await pg.waitForFunction(()=>{const i=document.querySelector('#registerform input[name="_reCaptcha_v3_token"]');return i && i.value.length>100;},{timeout:30000});
           console.log('V3:ok');
         }catch(e){ console.log('V3 WAIT FAIL'); }
-        const sitekey=await pg.evaluate(()=>document.querySelector('.g-recaptcha').dataset.sitekey);
         const widget=await pg.$('.g-recaptcha');
         if(widget) await widget.evaluate(el=>el.scrollIntoView({block:'center'}));
-        // wait for anchor body to grow (rendered) up to 20s
+        // wait for anchor render
         let grew=false;
-        for(let i=0;i<20;i++){
+        for(let i=0;i<15;i++){
           await new Promise(r=>setTimeout(r,1000));
           for(const f of pg.frames()){
             let u=''; try{u=f.url();}catch(e){continue;}
@@ -56,48 +57,42 @@ jobs:
         }
         if(!grew) console.log('ANCHOR-NEVER-RENDERED');
         await new Promise(r=>setTimeout(r,2000));
-        // dump all frames (now rendered)
-        let fi=0;
-        for(const f of pg.frames()){
-          let u='',pu='';
-          try{u=f.url();}catch(e){}
-          try{const pf=f.parentFrame(); if(pf&&pf!==f) pu=pf.url().slice(0,50);}catch(e){}
-          let html='';
-          try{
-            html=await f.evaluate(()=>{
-              const b=document.body; if(!b) return 'NOBODY';
-              let h=b.innerHTML;
-              h=h.replace(/value="[^"]{60,}"/g,(m)=>'v"[L:'+m.length+']"');
-              h=h.replace(/src="[^"]{60,}"/g,'src"[L]"');
-              h=h.replace(/style="[^"]*"/g,'');
-              h=h.replace(/ d="[^"]{40,}"/g,' d"[L]"');
-              return h.slice(0,1500);
-            });
-          }catch(e){ html='ERR:'+e.message.slice(0,50); }
-          console.log('F'+fi+' '+u.slice(0,55)+' par='+pu.slice(0,30)+'\n  H:'+html);
-          fi++;
-        }
-        // find checkbox in any frame (width>0), click it
-        let target=null,tname='';
+        // RECURSIVE shadow-piercing search in EVERY frame for checkbox-like elements
+        const searchFn=(sel)=>{
+          const sels=sel.split('|');
+          let out=[];
+          const walk=(root)=>{
+            for(const el of root.querySelectorAll('*')){
+              for(const s of sels){
+                let m=false;
+                try{ m = s.startsWith('.') ? el.classList.contains(s.slice(1)) : (s.startsWith('[') ? el.matches(s) : el.matches(s)); }catch(e){}
+                if(m){ const rc=el.getBoundingClientRect(); out.push({sel:s,tag:el.tagName,cls:(el.className&&el.className.toString?el.className.toString():'').slice(0,40),x:rc.x,y:rc.y,w:rc.width,h:rc.height}); }
+              }
+              if(el.shadowRoot) walk(el.shadowRoot);
+            }
+          };
+          const bd=document.body; if(bd) walk(bd);
+          return out;
+        };
+        let hit=null;
         for(const f of pg.frames()){
           try{
-            const r=await f.evaluate(()=>{
-              const sels=['#recaptcha-anchor','[role="checkbox"]','.recaptcha-checkbox','.recaptcha-checkbox-border','.recaptcha-checkbox-runner','div[tabindex="0"]'];
-              for(const s of sels){ const el=document.querySelector(s); if(el){ const rc=el.getBoundingClientRect(); if(rc.width>5) return {sel:s,x:rc.x+rc.width/2,y:rc.y+rc.height/2,w:rc.width,h:rc.height}; } }
-              return null;
-            });
-            if(r){ target=f; tname=r.sel; console.log('FOUND-CB frame='+(f.url().slice(0,45)||'blank')+' sel='+r.sel+' rect='+JSON.stringify(r)); break; }
+            const res=await f.evaluate(searchFn,'.recaptcha-checkbox|[role="checkbox"]|#recaptcha-anchor|.recaptcha-checkbox-border|.recaptcha-checkbox-runner|.recaptcha-checkbox-checkmark|div[tabindex="0"]');
+            if(res && res.length){ console.log('RSEARCH frame='+(f.url().slice(0,50)||'blank')+': '+JSON.stringify(res).slice(0,500)); if(!hit) hit={f,res}; }
           }catch(e){}
         }
+        if(!hit) console.log('RSEARCH:NOTHING');
         let got=null;
-        if(target){
+        if(hit){
+          const el=hit.res.find(r=>r.w>5&&r.h>5)||hit.res[0];
+          console.log('USING sel='+el.sel+' tag='+el.tag+' cls='+el.cls+' w='+el.w);
           try{
-            const fe=await target.frameElement();
+            const fe=await hit.f.frameElement();
             const fb=await fe.boundingBox();
-            const r=await target.evaluate((s)=>{const el=document.querySelector(s);const rc=el.getBoundingClientRect();return {x:rc.x+rc.width/2,y:rc.y+rc.height/2};},tname);
-            if(fb){ await pg.mouse.click(fb.x+r.x,fb.y+r.y); console.log('CLICKED:mouse'); }
+            if(fb){ await pg.mouse.click(fb.x+el.x+el.w/2,fb.y+el.y+el.h/2); console.log('CLICKED:mouse at '+Math.round(fb.x+el.x+el.w/2)+','+Math.round(fb.y+el.y+el.h/2)); }
+            else console.log('FB-NULL');
           }catch(e){ console.log('CLICK-ERR:'+e.message.slice(0,60)); }
-          for(let i=0;i<30;i++){
+          for(let i=0;i<25;i++){
             await new Promise(r=>setTimeout(r,1000));
             const st=await pg.evaluate(()=>{
               const ta=document.querySelector('#registerform textarea[name="g-recaptcha-response"],#registerform input[name="g-recaptcha-response"]');
@@ -106,7 +101,39 @@ jobs:
             if(st>100){ got=st; console.log('TA-TOK len='+st+' at '+(i+1)+'s'); break; }
           }
           console.log('POLL-END got='+got);
-        } else { console.log('NO-CB-FOUND'); }
+        }
+        // FALLBACK: fresh render with callback
+        if(!got){
+          console.log('FALLBACK-RENDER');
+          try{
+            const wid=await pg.evaluate((sk)=>{
+              let d=document.getElementById('freshw'); if(!d){ d=document.createElement('div'); d.id='freshw'; d.style.cssText='width:302px;height:78px;margin:20px;'; document.body.appendChild(d); }
+              window.__cb=null;
+              return grecaptcha.render(d,{sitekey:sk,callback:(t)=>{window.__cb=t;},size:'normal'});
+            },sitekey);
+            console.log('RENDERED wid='+wid);
+            await new Promise(r=>setTimeout(r,4000));
+            let fh=null;
+            for(const f of pg.frames()){
+              try{
+                const u=f.url(); if(!u.includes(sitekey)) continue;
+                const res=await f.evaluate(searchFn,'.recaptcha-checkbox|[role="checkbox"]|.recaptcha-checkbox-runner');
+                if(res&&res.length){ console.log('FRESH-FRAME search on '+(u.slice(0,50))+': '+JSON.stringify(res).slice(0,400)); if(!fh) fh={f,res}; }
+              }catch(e){}
+            }
+            if(fh){
+              const el=fh.res.find(r=>r.w>5&&r.h>5)||fh.res[0];
+              const fe=await fh.f.frameElement(); const fb=await fe.boundingBox();
+              if(fb){ await pg.mouse.click(fb.x+el.x+el.w/2,fb.y+el.y+el.h/2); console.log('FRESH-CLICKED sel='+el.sel); }
+              for(let i=0;i<25;i++){
+                await new Promise(r=>setTimeout(r,1000));
+                const cb=await pg.evaluate(()=>window.__cb?window.__cb.length:0).catch(()=>0);
+                if(cb>100){ got=cb; console.log('CB-TOK len='+cb+' at '+(i+1)+'s'); break; }
+              }
+              console.log('FRESH-POLL-END got='+got);
+            } else console.log('FRESH-NO-CB');
+          }catch(e){ console.log('RENDER-ERR:'+e.message.slice(0,80)); }
+        }
         const harvest=async()=>{
           const toks=[];
           for(const f of pg.frames()){
@@ -123,13 +150,17 @@ jobs:
         };
         const toks=await harvest();
         console.log('HARVEST:'+toks.map(t=>(t.mine?'MINE':'other')+':'+t.len).join(' | '));
-        if(toks.length===0){ console.log('NO-TOKEN'); await b.close(); process.exit(3); }
+        let useTok=null;
+        if(got){ useTok=await pg.evaluate(()=>{const ta=document.querySelector('#registerform textarea[name="g-recaptcha-response"],#registerform input[name="g-recaptcha-response"]');return ta?ta.value:null;}).catch(()=>null); }
+        if(!useTok && toks.length) useTok=toks[0].tok;
+        if(!useTok){ console.log('NO-TOKEN'); await b.close(); process.exit(3); }
+        console.log('USE-TOKEN len='+useTok.length);
         await pg.evaluate((tok)=>{
           const form=document.querySelector('#registerform');
           let ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');
           if(!ta){ ta=document.createElement('textarea'); ta.name='g-recaptcha-response'; form.appendChild(ta); }
           ta.value=tok; form.submit();
-        },toks[0].tok);
+        },useTok);
         try{ await pg.waitForNavigation({waitUntil:'networkidle2',timeout:30000}); }catch(e){ console.log('NAV-WAIT:'+e.message.slice(0,50)); }
         const res=await pg.evaluate(()=>JSON.stringify({url:location.href.slice(0,90),len:document.body?document.body.innerText.trim().length:0,txt:document.body?document.body.innerText.slice(0,400).replace(/\s+/g,' '):''}));
         const o=JSON.parse(res);
