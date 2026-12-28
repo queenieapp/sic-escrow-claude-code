@@ -20,60 +20,44 @@ jobs:
         await pg.goto('https://login.wordpress.org/register',{waitUntil:'networkidle2',timeout:90000});
         await pg.waitForFunction(()=>window.grecaptcha && window.grecaptcha.execute,{timeout:45000});
         console.log('GRECAPTCHA: loaded');
-        const out = await pg.evaluate(async ()=>{
-          const log = [];
-          const getV3Key = ()=>{
-            for (const s of document.scripts) {
-              const m = (s.textContent||'').match(/execute\("([^"]+)"/);
-              if (m) return m[1];
-            }
-            return null;
-          };
-          const set = (sel,val)=>{const el=document.querySelector(sel); if(el){el.value=val;} else log.push('NOSEL:'+sel);};
+        await pg.evaluate(()=>{
+          const set=(sel,val)=>{const el=document.querySelector(sel); if(el) el.value=val;};
           set('#user_login','queenieapp');
           set('#user_email','vera_quinn_vq@tutamail.com');
-          const tos=document.querySelector('#terms_of_service')||document.querySelector('input[name="terms_of_service"]');
-          if(tos) tos.checked=true; else log.push('NOSEL:tos');
-          let v3='ERR';
-          const v3key=getV3Key();
-          log.push('V3KEY:'+(v3key?v3key.slice(0,8):'none'));
-          try{
-            v3 = await new Promise((r2,rj)=>{
-              window.grecaptcha.execute(v3key,{action:'register'}).then(r2).catch(rj);
-            });
-          }catch(e){ log.push('V3ERR:'+e.message); }
-          log.push('V3LEN:'+String(v3).length);
-          let v2='ERR';
-          try{
-            const el=document.querySelector('.g-recaptcha');
-            const v2key = el ? el.dataset.sitekey : null;
-            log.push('V2KEY:'+(v2key?v2key.slice(0,8):'none'));
-            const d=document.createElement('div'); d.style.display='none'; document.body.appendChild(d);
-            v2 = await new Promise((r2,rj)=>{
-              const wid=window.grecaptcha.render(d,{sitekey:v2key,size:'invisible',callback:t=>r2(t)});
-              window.grecaptcha.execute(wid);
-              setTimeout(()=>rj(new Error('v2 timeout')),20000);
-            });
-          }catch(e){ log.push('V2ERR:'+e.message); }
-          log.push('V2LEN:'+String(v2).length);
-          if(String(v2).length<100||String(v3).length<100){ log.push('ABORT: short token'); return log.join('\n'); }
-          const form=document.querySelector('form#registerform')||document.forms[0];
-          const add=(n,v)=>{const i=document.createElement('input');i.type='hidden';i.name=n;i.value=v;form.appendChild(i);};
-          add('_reCaptcha_v3_token',v3);
-          add('g-recaptcha-response',v2);
-          const fd=new FormData(form);
-          log.push('POST:'+Array.from(fd.keys()).join(','));
-          const resp=await fetch('/register',{method:'POST',body:fd});
-          const html=await resp.text();
-          log.push('STATUS:'+resp.status+' LEN:'+html.length);
-          const title=(html.match(/<title>([^<]*)<\/title>/)||[])[1]||'';
-          log.push('TITLE:'+title);
-          const msgs=[...html.matchAll(/<(?:p|div|li)[^>]*class="[^"]*(?:message|error|success|notice)[^"]*"[^>]*>([\s\S]*?)<\/(?:p|div|li)>/gi)].map(m=>m[1].replace(/<[^>]+>/g,'').trim()).filter(Boolean).slice(0,6);
-          log.push('MSGS:'+JSON.stringify(msgs));
-          log.push('GENERIC_RETRY:'+(html.includes('Please try again')||html.includes('请重试')));
-          return log.join('\n');
+          const tos=document.querySelector('input[name="terms_of_service"]'); if(tos) tos.checked=true;
         });
-        console.log(out);
+        console.log('FILLED');
+        let v3len=0;
+        try{
+          await pg.waitForFunction(()=>{const i=document.querySelector('#registerform input[name="_reCaptcha_v3_token"]');return i && i.value.length>100;},{timeout:30000});
+          v3len=await pg.evaluate(()=>document.querySelector('#registerform input[name="_reCaptcha_v3_token"]').value.length);
+        }catch(e){ console.log('V3 WAIT FAIL'); }
+        console.log('V3LEN:'+v3len);
+        if(v3len<100){
+          const manual=await pg.evaluate(async()=>{
+            const getV3Key=()=>{for(const s of document.scripts){const m=(s.textContent||'').match(/execute\("([^"]+)"/);if(m)return m[1];}return null;};
+            try{
+              const t=await new Promise((r2,rj)=>{window.grecaptcha.execute(getV3Key(),{action:'register'}).then(r2).catch(rj);});
+              const form=document.querySelector('#registerform');
+              const i=document.createElement('input');i.type='hidden';i.name='_reCaptcha_v3_token';i.value=t;form.appendChild(i);
+              form.dataset.submitReady='true';
+              return t.length;
+            }catch(e){return -1;}
+          });
+          console.log('V3 MANUAL:'+manual);
+        }
+        const navP = pg.waitForNavigation({waitUntil:'networkidle2',timeout:60000}).catch(e=>({err:e.message}));
+        await pg.click('#wp-submit');
+        const nav = await navP;
+        console.log('NAV:'+(nav.err?('NAVFAIL '+nav.err):(nav.finalUrl?nav.finalUrl():'')));
+        const info = await pg.evaluate(()=>{
+          const errs=[...document.querySelectorAll('.message')].map(m=>m.innerText.trim()).slice(0,5);
+          return {len:document.documentElement.outerHTML.length, text:(document.body?document.body.innerText.trim().slice(0,400):''), errs:JSON.stringify(errs), url:location.href};
+        });
+        console.log('PAGELEN:'+info.len);
+        console.log('URL:'+info.url);
+        console.log('ERRS:'+info.errs);
+        console.log('TEXT:'+info.text.replace(/\s+/g,' ').slice(0,400));
         await b.close();
         JS
         node t.mjs
