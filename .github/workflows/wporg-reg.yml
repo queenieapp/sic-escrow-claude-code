@@ -73,7 +73,7 @@ jobs:
           if(m&&+m[1]>50) v2=await pg.evaluate(()=>{const form=document.querySelector('#registerform');const ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');return ta?ta.value:'';});
         } else {
           v2=await pg.evaluate(()=>{const form=document.querySelector('#registerform');const ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');return ta?ta.value:'';});
-          console.log('A2-TOKEN:'+v2.length);
+          console.log('A2-TOKEN len:'+v2.length);
         }
         if(!v2||v2.length<50){ console.log('NOV2'); await b.close(); process.exit(0); }
         const out=await pg.evaluate(async(tok)=>{
