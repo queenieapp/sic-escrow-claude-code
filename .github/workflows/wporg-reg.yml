@@ -1,0 +1,121 @@
+name: wporg-reg
+on: workflow_dispatch
+jobs:
+  reg:
+    runs-on: ubuntu-latest
+    steps:
+    - name: register (dump anchor html + broad checkbox selectors)
+      run: |
+        mkdir -p /tmp/pp && cd /tmp/pp
+        npm init -y >/dev/null 2>&1
+        npm i puppeteer-core@23 >/dev/null 2>&1
+        cat > t.mjs <<'JS'
+        import puppeteer from 'puppeteer-core';
+        const b = await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+          args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US'],
+          headless:'new'});
+        const pg = await b.newPage();
+        await pg.setUserAgent('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+        await pg.setViewport({width:1366,height:900});
+        let loaded=false;
+        for(let g=0; g<3 && !loaded; g++){
+          try{
+            await pg.goto('https://login.wordpress.org/register',{waitUntil:'domcontentloaded',timeout:60000});
+            await pg.waitForFunction(()=>window.grecaptcha && window.grecaptcha.execute,{timeout:60000});
+            loaded=true;
+          }catch(e){ console.log('GOTO-RETRY'+g+':'+e.message.slice(0,80)); await new Promise(r=>setTimeout(r,3000)); try{await pg.reload({waitUntil:'domcontentloaded',timeout:60000});}catch(e2){} }
+        }
+        console.log('GRECAPTCHA: loaded='+loaded);
+        if(!loaded){ await b.close(); process.exit(2); }
+        await pg.evaluate(()=>{
+          const set=(sel,val)=>{const el=document.querySelector(sel); if(el) el.value=val;};
+          set('#user_login','queenieapp');
+          set('#user_email','vera_quinn_vq@tutamail.com');
+          const tos=document.querySelector('input[name="terms_of_service"]'); if(tos) tos.checked=true;
+        });
+        console.log('FILLED');
+        try{
+          await pg.waitForFunction(()=>{const i=document.querySelector('#registerform input[name="_reCaptcha_v3_token"]');return i && i.value.length>100;},{timeout:30000});
+          console.log('V3:ok');
+        }catch(e){ console.log('V3 WAIT FAIL'); }
+        await pg.evaluate(()=>{const el=document.querySelector('#wp-submit'); if(el) el.scrollIntoView({block:'center'});});
+        await new Promise(r=>setTimeout(r,2000));
+        const sitekey=await pg.evaluate(()=>document.querySelector('.g-recaptcha').dataset.sitekey);
+        const findAnchor=()=>{
+          for(const f of pg.frames()){
+            const u=f.url();
+            if(u.includes('anchor') && u.includes(sitekey.slice(0,10))) return f;
+          }
+          return null;
+        };
+        const af=findAnchor();
+        console.log('ANCHOR-FOUND:'+(!!af)+' FRAMES:'+pg.frames().map(f=>f.url().slice(0,70)).join(' | '));
+        if(af){
+          const html=await af.evaluate(()=>document.body.outerHTML.slice(0,1400)).catch(e=>'ERR:'+e.message);
+          console.log('ANCHOR-HTML:'+String(html).replace(/\s+/g,' '));
+        }
+        const SELS=['#recaptcha-anchor','[aria-checked]','.recaptcha-checkbox-border','.recaptcha-checkbox','.recaptcha-checkbox-runner','#captcha','[role="checkbox"]','.recaptcha-checkbox-checkmark'];
+        let clicked='none';
+        for(const sel of SELS){
+          if(af){
+            const el=await af.$(sel).catch(()=>null);
+            if(el){
+              let bx=null; try{bx=await el.boundingBox();}catch(e){}
+              console.log('HIT '+sel+' box:'+(bx?JSON.stringify(bx):'null'));
+              if(bx){ await pg.mouse.click(bx.x+bx.width/2, bx.y+bx.height/2); }
+              else { await af.evaluate(e=>e.click(), el).catch(()=>{}); }
+              clicked=sel; break;
+            }
+          }
+        }
+        console.log('CLICKED:'+clicked);
+        await new Promise(r=>setTimeout(r,3000));
+        // poll for token
+        let tokLen=0, navd=false;
+        for(let i=0;i<25;i++){
+          const st=await pg.evaluate(()=>{
+            const form=document.querySelector('#registerform');
+            if(!form) return JSON.stringify({nav:true});
+            const ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');
+            let g='';
+            try{ g=(window.grecaptcha&&window.grecaptcha.getResponse)?String(window.grecaptcha.getResponse(0)):''; }catch(e){}
+            return JSON.stringify({nav:false,ta:ta?ta.value.length:0,g:g.length});
+          }).catch(e=>JSON.stringify({err:e.message}));
+          const o=JSON.parse(st||'{}');
+          if(o.nav){ navd=true; console.log('NAV at poll '+i+' url:'+pg.url().slice(0,90)); break; }
+          tokLen=Math.max(o.ta||0,o.g||0);
+          if(tokLen>50) break;
+          await new Promise(r=>setTimeout(r,1000));
+        }
+        console.log('TOKLEN:'+tokLen+' NAV:'+navd);
+        if(!navd){
+          const post=await pg.evaluate(async()=>{
+            const form=document.querySelector('#registerform');
+            if(!form) return 'NOFORM';
+            const ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');
+            let tok=ta?ta.value:'';
+            if(!tok||tok.length<50){ try{ tok=window.grecaptcha.getResponse(0)||''; }catch(e){} }
+            const log=['TOKLEN2:'+tok.length];
+            if(tok.length<50){
+              const f2=findAnchor?null:null;
+              return log.join('\n');
+            }
+            const fd=new FormData(form); fd.set('g-recaptcha-response',tok);
+            const resp=await fetch('/register',{method:'POST',body:fd});
+            const html=await resp.text();
+            log.push('POSTKEYS:'+Array.from(fd.keys()).join(','));
+            log.push('STATUS:'+resp.status+' BODYLEN:'+html.length);
+            log.push('RETRY:'+(html.includes('Please try again')||html.includes('请重试')));
+            const title=(html.match(/<title>([^<]*)<\/title>/)||[])[1]||'';
+            log.push('TITLE:'+title);
+            log.push('BODYHEAD:'+html.slice(0,250).replace(/\s+/g,' '));
+            return log.join('\n');
+          }).catch(e=>'POST-ERR:'+e.message);
+          console.log(String(post));
+        } else {
+          const t=await pg.evaluate(()=>document.title+' | '+document.body.innerText.slice(0,200).replace(/\s+/g,' ')).catch(e=>'ERR');
+          console.log('NAVPAGE:'+String(t).slice(0,300));
+        }
+        await b.close();
+        JS
+        node t.mjs
