@@ -4,7 +4,7 @@ jobs:
   reg:
     runs-on: ubuntu-latest
     steps:
-    - name: register (real checkbox click + native submit)
+    - name: register (per-anchor dump + real click)
       run: |
         mkdir -p /tmp/pp && cd /tmp/pp
         npm init -y >/dev/null 2>&1
@@ -38,72 +38,81 @@ jobs:
           await pg.waitForFunction(()=>{const i=document.querySelector('#registerform input[name="_reCaptcha_v3_token"]');return i && i.value.length>100;},{timeout:30000});
           console.log('V3:ok');
         }catch(e){ console.log('V3 WAIT FAIL'); }
-        await new Promise(r=>setTimeout(r,3000)); // let recaptcha settle
+        await new Promise(r=>setTimeout(r,3000));
         const sitekey=await pg.evaluate(()=>document.querySelector('.g-recaptcha').dataset.sitekey);
-        // frame inventory
-        const frames=pg.frames().map(f=>{try{return f.url().slice(0,110);}catch(e){return 'DEAD';}});
-        console.log('FRAMES:'+JSON.stringify(frames));
-        // find the MINE anchor frame (url has sitekey, is an anchor frame)
-        let mf=null;
-        for(const f of pg.frames()){ try{ if(f.url().includes(sitekey) && /anchor|recaptcha/.test(f.url())) mf=f; }catch(e){} }
-        if(!mf){ for(const f of pg.frames()){ try{ if(f.url().includes(sitekey)) mf=f; }catch(e){} } }
-        console.log('MF:'+(mf?mf.url().slice(0,110):'NONE'));
-        if(mf){
-          const html=await mf.evaluate(()=>{
-            const b=document.body; if(!b) return 'NOBODY';
-            let h=b.innerHTML;
-            h=h.replace(/value="[^"]{200,}"/g,(m)=>'value="[LONG:'+m.length+']"');
-            return h.slice(0,4000);
-          });
-          console.log('MF-HTML:'+html);
-        }
-        // scroll widget into view, compute click coords for #recaptcha-anchor inside mf
+        console.log('SITEKEY:'+sitekey.slice(0,20));
         const widget=await pg.$('.g-recaptcha');
         if(widget) await widget.evaluate(el=>el.scrollIntoView({block:'center'}));
         await new Promise(r=>setTimeout(r,1500));
-        let clickPt=null;
-        if(mf){
+        // dump every anchor frame in full
+        const anchors=[];
+        for(const f of pg.frames()){
+          let u=''; try{u=f.url();}catch(e){continue;}
+          if(!u.includes('/anchor')) continue;
+          let html='';
           try{
-            const r=await mf.evaluate(()=>{
-              const a=document.querySelector('#recaptcha-anchor')||document.querySelector('[role="checkbox"]')||document.querySelector('.recaptcha-checkbox');
+            html=await f.evaluate(()=>{
+              const b=document.body; if(!b) return 'NOBODY';
+              let h=b.innerHTML;
+              h=h.replace(/value="[^"]{100,}"/g,(m)=>'value="[LONG:'+m.length+']"');
+              h=h.replace(/src="[^"]{100,}"/g,(m)=>'src="[LONG]"');
+              return h.slice(0,3500);
+            });
+          }catch(e){ html='EVAL-ERR:'+e.message.slice(0,60); }
+          const k=(u.match(/[?&]k=([^&]+)/)||[])[1]||'?';
+          console.log('ANCHOR k='+k.slice(0,20)+(k===sitekey?' ==MINE==':'')+' html='+html);
+          anchors.push(f);
+        }
+        console.log('ANCHOR-COUNT:'+anchors.length);
+        // click each anchor's checkbox: real coords first, dispatch-events fallback
+        let clicked=null;
+        for(const f of anchors){
+          let u=''; try{u=f.url();}catch(e){continue;}
+          const isMine=u.includes(sitekey);
+          let r=null;
+          try{
+            r=await f.evaluate(()=>{
+              const a=document.querySelector('#recaptcha-anchor')||document.querySelector('[role="checkbox"]');
               if(!a) return null;
               const rc=a.getBoundingClientRect();
               return {x:rc.x+rc.width/2,y:rc.y+rc.height/2,w:rc.width,h:rc.height};
             });
-            if(r){
-              const fe=await mf.frameElement().catch(()=>null);
-              let ox=0,oy=0;
-              if(fe){ const fb=await fe.boundingBox(); if(fb){ox=fb.x;oy=fb.y;} }
-              clickPt={x:ox+r.x,y:oy+r.y,w:r.w,h:r.h};
-            }
-          }catch(e){ console.log('PT-ERR:'+e.message.slice(0,80)); }
+          }catch(e){}
+          console.log('TRY-CLICK mine='+isMine+' rect='+(r?JSON.stringify(r):'null'));
+          if(r && r.w>0){
+            try{
+              const fe=await f.frameElement();
+              const fb=await fe.boundingBox();
+              if(fb){
+                await pg.mouse.click(fb.x+r.x,fb.y+r.y);
+                clicked=f; console.log('CLICKED:mouse on '+(isMine?'MINE':'other'));
+                break;
+              }
+            }catch(e){ console.log('MC-ERR:'+e.message.slice(0,60)); }
+          }
+          // fallback: synthetic events inside frame
+          try{
+            const ok=await f.evaluate(()=>{
+              const a=document.querySelector('#recaptcha-anchor')||document.querySelector('[role="checkbox"]');
+              if(!a) return false;
+              for(const t of ['mousedown','mouseup','click']) a.dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,view:window}));
+              return true;
+            });
+            if(ok){ clicked=f; console.log('CLICKED:synth on '+(isMine?'MINE':'other')); break; }
+          }catch(e){}
         }
-        console.log('PT:'+JSON.stringify(clickPt));
-        if(clickPt && clickPt.w>0){
-          await pg.mouse.click(clickPt.x,clickPt.y);
-          console.log('CLICKED:mouse');
-        }else if(mf){
-          try{ await mf.evaluate(()=>{const a=document.querySelector('#recaptcha-anchor'); if(a) a.click();}); console.log('CLICKED:anchor-js'); }
-          catch(e){ console.log('CLICK-ERR:'+e.message.slice(0,80)); }
-        }
-        // poll up to 40s: watch main textarea (callback writes token), aria-checked, new frames
-        let got=null, checked=false;
-        for(let i=0;i<40;i++){
+        console.log('CLICK-TARGET:'+(clicked?'yes':'NONE'));
+        // poll 35s: textarea token / aria-checked / new frames
+        let got=null;
+        for(let i=0;i<35;i++){
           await new Promise(r=>setTimeout(r,1000));
           const st=await pg.evaluate(()=>{
             const ta=document.querySelector('#registerform textarea[name="g-recaptcha-response"],#registerform input[name="g-recaptcha-response"]');
-            return {tal:ta?ta.value.length:0};
-          }).catch(()=>({tal:0}));
-          if(st.tal>100){ got=st.tal; console.log('TA-TOK len='+st.tal+' at '+(i+1)+'s'); break; }
-          if(!checked && mf){
-            try{
-              checked=await mf.evaluate(()=>{const a=document.querySelector('#recaptcha-anchor'); return !!(a&&a.getAttribute('aria-checked')==='true');}).catch(()=>false);
-              if(checked){ console.log('CHECKED at '+(i+1)+'s'); }
-            }catch(e){}
-          }
+            return ta?ta.value.length:0;
+          }).catch(()=>0);
+          if(st>100){ got=st; console.log('TA-TOK len='+st+' at '+(i+1)+'s'); break; }
         }
-        console.log('POLL-END got='+got+' checked='+checked);
-        // harvest any token (anchor #recaptcha-token or textarea) and native submit
+        console.log('POLL-END got='+got);
         const harvest=async()=>{
           const toks=[];
           for(const f of pg.frames()){
@@ -112,14 +121,14 @@ jobs:
                 const el=document.querySelector('#recaptcha-token, textarea[name="g-recaptcha-response"], input[name="g-recaptcha-response"]');
                 return el?el.value:'';
               });
-              if(d && d.length>100) toks.push({url:f.url().slice(0,80),len:d.length,tok:d,mine:f.url().includes(sitekey)});
+              if(d && d.length>100){ let u='';try{u=f.url();}catch(e){} toks.push({len:d.length,tok:d,mine:u.includes(sitekey),isTa:/g-recaptcha-response/.test(u)||false,tag:u.slice(0,40)}); }
             }catch(e){}
           }
-          toks.sort((a,b)=>(b.mine?1:0)-(a.mine?1:0) || b.len-a.len);
+          toks.sort((a,b)=>(b.mine?1:0)-(a.mine?1:0) || (b.isTa?1:0)-(a.isTa?1:0) || b.len-a.len);
           return toks;
         };
         const toks=await harvest();
-        console.log('HARVEST:'+toks.map(t=>(t.mine?'MINE ':'other ')+t.len).join(' | '));
+        console.log('HARVEST:'+toks.map(t=>(t.mine?'MINE':'other')+':'+t.len+(t.isTa?':TA':'')).join(' | '));
         if(toks.length===0){ console.log('NO-TOKEN'); await b.close(); process.exit(3); }
         await pg.evaluate((tok)=>{
           const form=document.querySelector('#registerform');
