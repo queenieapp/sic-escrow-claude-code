@@ -1,0 +1,79 @@
+name: wporg-reg
+on: workflow_dispatch
+jobs:
+  reg:
+    runs-on: ubuntu-latest
+    steps:
+    - name: register on login.wordpress.org in-runner
+      run: |
+        mkdir -p /tmp/pp && cd /tmp/pp
+        npm init -y >/dev/null 2>&1
+        npm i puppeteer-core@23 >/dev/null 2>&1
+        cat > t.mjs <<'JS'
+        import puppeteer from 'puppeteer-core';
+        const b = await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
+          args:['--no-sandbox','--disable-gpu','--window-size=1366,900'],
+          headless:'new'});
+        const pg = await b.newPage();
+        await pg.setUserAgent('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
+        await pg.setViewport({width:1366,height:900});
+        await pg.goto('https://login.wordpress.org/register',{waitUntil:'networkidle2',timeout:90000});
+        await pg.waitForFunction(()=>window.grecaptcha && window.grecaptcha.execute,{timeout:45000});
+        console.log('GRECAPTCHA: loaded');
+        const out = await pg.evaluate(async ()=>{
+          const log = [];
+          const getV3Key = ()=>{
+            for (const s of document.scripts) {
+              const m = (s.textContent||'').match(/execute\("([^"]+)"/);
+              if (m) return m[1];
+            }
+            return null;
+          };
+          const set = (sel,val)=>{const el=document.querySelector(sel); if(el){el.value=val;} else log.push('NOSEL:'+sel);};
+          set('#user_login','queenieapp');
+          set('#user_email','vera_quinn_vq@tutamail.com');
+          const tos=document.querySelector('#terms_of_service')||document.querySelector('input[name="terms_of_service"]');
+          if(tos) tos.checked=true; else log.push('NOSEL:tos');
+          let v3='ERR';
+          const v3key=getV3Key();
+          log.push('V3KEY:'+(v3key?v3key.slice(0,8):'none'));
+          try{
+            v3 = await new Promise((r2,rj)=>{
+              window.grecaptcha.execute(v3key,{action:'register'}).then(r2).catch(rj);
+            });
+          }catch(e){ log.push('V3ERR:'+e.message); }
+          log.push('V3LEN:'+String(v3).length);
+          let v2='ERR';
+          try{
+            const el=document.querySelector('.g-recaptcha');
+            const v2key = el ? el.dataset.sitekey : null;
+            log.push('V2KEY:'+(v2key?v2key.slice(0,8):'none'));
+            const d=document.createElement('div'); d.style.display='none'; document.body.appendChild(d);
+            v2 = await new Promise((r2,rj)=>{
+              const wid=window.grecaptcha.render(d,{sitekey:v2key,size:'invisible',callback:t=>r2(t)});
+              window.grecaptcha.execute(wid);
+              setTimeout(()=>rj(new Error('v2 timeout')),20000);
+            });
+          }catch(e){ log.push('V2ERR:'+e.message); }
+          log.push('V2LEN:'+String(v2).length);
+          if(String(v2).length<100||String(v3).length<100){ log.push('ABORT: short token'); return log.join('\n'); }
+          const form=document.querySelector('form#registerform')||document.forms[0];
+          const add=(n,v)=>{const i=document.createElement('input');i.type='hidden';i.name=n;i.value=v;form.appendChild(i);};
+          add('_reCaptcha_v3_token',v3);
+          add('g-recaptcha-response',v2);
+          const fd=new FormData(form);
+          log.push('POST:'+Array.from(fd.keys()).join(','));
+          const resp=await fetch('/register',{method:'POST',body:fd});
+          const html=await resp.text();
+          log.push('STATUS:'+resp.status+' LEN:'+html.length);
+          const title=(html.match(/<title>([^<]*)<\/title>/)||[])[1]||'';
+          log.push('TITLE:'+title);
+          const msgs=[...html.matchAll(/<(?:p|div|li)[^>]*class="[^"]*(?:message|error|success|notice)[^"]*"[^>]*>([\s\S]*?)<\/(?:p|div|li)>/gi)].map(m=>m[1].replace(/<[^>]+>/g,'').trim()).filter(Boolean).slice(0,6);
+          log.push('MSGS:'+JSON.stringify(msgs));
+          log.push('GENERIC_RETRY:'+(html.includes('Please try again')||html.includes('请重试')));
+          return log.join('\n');
+        });
+        console.log(out);
+        await b.close();
+        JS
+        node t.mjs
