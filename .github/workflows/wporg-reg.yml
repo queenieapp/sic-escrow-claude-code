@@ -4,7 +4,7 @@ jobs:
   reg:
     runs-on: ubuntu-latest
     steps:
-    - name: register on login.wordpress.org in-runner
+    - name: register on login.wordpress.org in-runner (debug v2)
       run: |
         mkdir -p /tmp/pp && cd /tmp/pp
         npm init -y >/dev/null 2>&1
@@ -12,11 +12,14 @@ jobs:
         cat > t.mjs <<'JS'
         import puppeteer from 'puppeteer-core';
         const b = await puppeteer.launch({executablePath:'/usr/bin/google-chrome',
-          args:['--no-sandbox','--disable-gpu','--window-size=1366,900'],
+          args:['--no-sandbox','--disable-gpu','--window-size=1366,900','--lang=en-US'],
           headless:'new'});
         const pg = await b.newPage();
         await pg.setUserAgent('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
         await pg.setViewport({width:1366,height:900});
+        pg.on('console',m=>{const t=m.text(); if(/recaptcha|captcha|error/i.test(t)) console.log('CON:'+t.slice(0,160));});
+        pg.on('requestfailed',r=>{const u=r.url(); if(/recaptcha|google/.test(u)) console.log('REQFAIL:'+r.failure()?.errorText+' '+u.slice(0,110));});
+        pg.on('response',r=>{const u=r.url(); if(/recaptcha.*api|anchor|bframe/.test(u)) console.log('RESP:'+r.status()+' '+u.slice(0,110));});
         await pg.goto('https://login.wordpress.org/register',{waitUntil:'networkidle2',timeout:90000});
         await pg.waitForFunction(()=>window.grecaptcha && window.grecaptcha.execute,{timeout:45000});
         console.log('GRECAPTCHA: loaded');
@@ -33,49 +36,51 @@ jobs:
           v3len=await pg.evaluate(()=>document.querySelector('#registerform input[name="_reCaptcha_v3_token"]').value.length);
         }catch(e){ console.log('V3 WAIT FAIL'); }
         console.log('V3LEN:'+v3len);
-        const out=await pg.evaluate(async()=>{
-          const log=[];
+        // Strategy A2: JS click on native submit button
+        const a2=await pg.evaluate(async()=>{
           const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
           const form=document.querySelector('#registerform');
-          const grabFromForm=()=>{const ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');return ta?ta.value:'';};
-          // Strategy A: native widget 0 (auto-rendered on submit button)
-          let v2='';
-          try{
-            window.grecaptcha.execute(0);
-            for(let i=0;i<40&&!v2;i++){ v2=grabFromForm()||window.grecaptcha.getResponse(0)||''; if(!v2) await sleep(500); }
-          }catch(e){ log.push('A-ERR:'+e.message); }
-          log.push('A:'+(v2?v2.length:0));
-          // Strategy B: own invisible widget, poll getResponse
-          if(!v2||v2.length<50){
+          const grab=()=>{const ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');return ta?ta.value:'';};
+          const btn=document.querySelector('#wp-submit');
+          if(btn) btn.click();
+          for(let i=0;i<30;i++){ const v=grab()||window.grecaptcha.getResponse(0)||''; if(v) return 'A2:'+v.length; await sleep(500);}
+          return 'A2:0 ready='+form.dataset.submitReady;
+        });
+        console.log(a2);
+        // Strategy D: own visible checkbox widget + frame click
+        let v2='';
+        if(!/^A2:[1-9]/.test(a2)){
+          const box=await pg.$('#captcha-anchor, .g-recaptcha');
+          const frames=await pg.frames();
+          console.log('FRAMES:'+frames.map(f=>f.url().slice(0,60)).join(' | '));
+          let clicked=false;
+          for(const f of pg.frames()){
             try{
-              const d=document.createElement('div');
-              d.style.cssText='position:fixed;bottom:10px;right:10px;z-index:99999;background:#fff';
-              document.body.appendChild(d);
-              const wid=window.grecaptcha.render(d,{sitekey:document.querySelector('.g-recaptcha').dataset.sitekey,size:'invisible'});
-              window.grecaptcha.execute(wid);
-              for(let i=0;i<40&&!v2;i++){ v2=window.grecaptcha.getResponse(wid)||''; if(!v2) await sleep(500); }
-              d.remove();
-            }catch(e){ log.push('B-ERR:'+e.message); }
-            log.push('B:'+(v2?v2.length:0));
+              const el=await f.$('#captcha, .recaptcha-checkbox-border, [role="checkbox"]');
+              if(el){ const bx=await el.boundingBox(); if(bx){ await pg.mouse.click(bx.x+bx.width/2,bx.y+bx.height/2); clicked=true; console.log('D-CLICKED:'+f.url().slice(0,50)); break; } }
+            }catch(e){}
           }
-          // Strategy C: own widget with callback
-          if(!v2||v2.length<50){
-            try{
-              v2=await new Promise((r2,rj)=>{
-                const d=document.createElement('div');
-                d.style.cssText='position:fixed;bottom:10px;right:10px;z-index:99999;background:#fff';
-                document.body.appendChild(d);
-                const wid=window.grecaptcha.render(d,{sitekey:document.querySelector('.g-recaptcha').dataset.sitekey,size:'invisible',callback:t=>{clearTimeout(to);d.remove();r2(t);}});
-                window.grecaptcha.execute(wid);
-                const to=setTimeout(()=>{d.remove();rj(new Error('C timeout'));},25000);
-              });
-              log.push('C:'+(v2?v2.length:0));
-            }catch(e){ log.push('C-ERR:'+e.message); }
-          }
-          if(!v2||v2.length<50) return log.join('\n')+'\nNOV2';
-          const i=document.createElement('input');i.type='hidden';i.name='g-recaptcha-response';i.value=v2;form.appendChild(i);
+          if(!clicked) console.log('D-NOFRAME');
+          const d=await pg.evaluate(async()=>{
+            const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
+            const form=document.querySelector('#registerform');
+            const grab=()=>{const ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');return ta?ta.value:'';};
+            for(let i=0;i<30;i++){ const v=grab()||window.grecaptcha.getResponse(0)||''; if(v) return 'D:'+v.length; await sleep(500);}
+            return 'D:0';
+          });
+          console.log(d);
+          const m=d.match(/^D:([0-9]+)$/);
+          if(m&&+m[1]>50) v2=await pg.evaluate(()=>{const form=document.querySelector('#registerform');const ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');return ta?ta.value:'';});
+        } else {
+          v2=await pg.evaluate(()=>{const form=document.querySelector('#registerform');const ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');return ta?ta.value:'';});
+          console.log('A2-TOKEN:'+v2.length);
+        }
+        if(!v2||v2.length<50){ console.log('NOV2'); await b.close(); process.exit(0); }
+        const out=await pg.evaluate(async(tok)=>{
+          const form=document.querySelector('#registerform');
+          const i=document.createElement('input');i.type='hidden';i.name='g-recaptcha-response';i.value=tok;form.appendChild(i);
           const fd=new FormData(form);
-          log.push('POSTKEYS:'+Array.from(fd.keys()).join(','));
+          const log=['POSTKEYS:'+Array.from(fd.keys()).join(',')];
           const resp=await fetch('/register',{method:'POST',body:fd});
           const html=await resp.text();
           log.push('STATUS:'+resp.status+' BODYLEN:'+html.length);
@@ -84,7 +89,7 @@ jobs:
           log.push('TITLE:'+title);
           log.push('BODYHEAD:'+html.slice(0,200).replace(/\s+/g,' '));
           return log.join('\n');
-        });
+        }, v2);
         console.log(out);
         await b.close();
         JS
