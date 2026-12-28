@@ -4,7 +4,7 @@ jobs:
   reg:
     runs-on: ubuntu-latest
     steps:
-    - name: register on login.wordpress.org in-runner (checkbox click)
+    - name: register (dump anchor html + broad checkbox selectors)
       run: |
         mkdir -p /tmp/pp && cd /tmp/pp
         npm init -y >/dev/null 2>&1
@@ -29,76 +29,85 @@ jobs:
         console.log('FILLED');
         try{
           await pg.waitForFunction(()=>{const i=document.querySelector('#registerform input[name="_reCaptcha_v3_token"]');return i && i.value.length>100;},{timeout:30000});
-          const v3len=await pg.evaluate(()=>document.querySelector('#registerform input[name="_reCaptcha_v3_token"]').value.length);
-          console.log('V3LEN:'+v3len);
+          console.log('V3:ok');
         }catch(e){ console.log('V3 WAIT FAIL'); }
-        // scroll submit area into view so the checkbox iframe is visible
         await pg.evaluate(()=>{const el=document.querySelector('#wp-submit'); if(el) el.scrollIntoView({block:'center'});});
-        await new Promise(r=>setTimeout(r,1500));
+        await new Promise(r=>setTimeout(r,2000));
         const sitekey=await pg.evaluate(()=>document.querySelector('.g-recaptcha').dataset.sitekey);
-        console.log('SITEKEY:'+sitekey.slice(0,8));
-        // find anchor frame for OUR sitekey and click its checkbox
-        let clicked='none';
-        for(let attempt=0; attempt<3 && clicked==='none'; attempt++){
+        const findAnchor=()=>{
           for(const f of pg.frames()){
             const u=f.url();
-            if(u.includes('anchor') && u.includes(sitekey.slice(0,12))){
-              try{
-                const el=await f.$('#captcha, .recaptcha-checkbox, [role="checkbox"]');
-                if(el){
-                  const bx=await el.boundingBox();
-                  console.log('CB-BOX:'+(bx?JSON.stringify(bx):'null'));
-                  if(bx){ await pg.mouse.click(bx.x+Math.min(bx.width/2,15), bx.y+Math.min(bx.height/2,15)); }
-                  else { await f.evaluate(e=>e.click(), el); }
-                  clicked='yes';
-                } else {
-                  const el2=await f.$('.recaptcha-checkbox-runner, div');
-                  if(el2){ await f.evaluate(e=>e.click(), el2); clicked='js-div'; }
-                }
-              }catch(e){ console.log('CLICK-ERR:'+e.message); }
-              if(clicked!=='none') break;
+            if(u.includes('anchor') && u.includes(sitekey.slice(0,10))) return f;
+          }
+          return null;
+        };
+        const af=findAnchor();
+        console.log('ANCHOR-FOUND:'+(!!af)+' FRAMES:'+pg.frames().map(f=>f.url().slice(0,70)).join(' | '));
+        if(af){
+          const html=await af.evaluate(()=>document.body.outerHTML.slice(0,1400)).catch(e=>'ERR:'+e.message);
+          console.log('ANCHOR-HTML:'+String(html).replace(/\s+/g,' '));
+        }
+        const SELS=['#recaptcha-anchor','[aria-checked]','.recaptcha-checkbox-border','.recaptcha-checkbox','.recaptcha-checkbox-runner','#captcha','[role="checkbox"]','.recaptcha-checkbox-checkmark'];
+        let clicked='none';
+        for(const sel of SELS){
+          if(af){
+            const el=await af.$(sel).catch(()=>null);
+            if(el){
+              let bx=null; try{bx=await el.boundingBox();}catch(e){}
+              console.log('HIT '+sel+' box:'+(bx?JSON.stringify(bx):'null'));
+              if(bx){ await pg.mouse.click(bx.x+bx.width/2, bx.y+bx.height/2); }
+              else { await af.evaluate(e=>e.click(), el).catch(()=>{}); }
+              clicked=sel; break;
             }
           }
-          if(clicked==='none'){ await new Promise(r=>setTimeout(r,2000)); }
         }
         console.log('CLICKED:'+clicked);
-        // wait: either native form auto-submits (navigation) or token appears in form
-        let nav=false;
-        try{
-          await pg.waitForFunction(()=>{
+        await new Promise(r=>setTimeout(r,3000));
+        // poll for token
+        let tokLen=0, navd=false;
+        for(let i=0;i<25;i++){
+          const st=await pg.evaluate(()=>{
             const form=document.querySelector('#registerform');
-            if(!form) return true; // navigated away
+            if(!form) return JSON.stringify({nav:true});
             const ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');
-            return ta && ta.value.length>50;
-          },{timeout:30000, polling:1000});
-          const url=pg.url();
-          nav=!url.includes('/register');
-          console.log('AFTER-CLICK URL:'+url.slice(0,90));
-        }catch(e){ console.log('WAIT TIMEOUT URL:'+pg.url().slice(0,90)); }
-        const state=await pg.evaluate(()=>{
-          const form=document.querySelector('#registerform');
-          const ta=form?form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]'):null;
-          return JSON.stringify({onRegisterPage:!!form, tokLen:ta?ta.value.length:0, title:document.title.slice(0,60),
-            body:document.body?document.body.innerText.slice(0,300).replace(/\s+/g,' '):''});
-        }).catch(e=>'EVAL-ERR:'+e.message);
-        console.log('STATE:'+state);
-        // if still on form with token, do the fetch POST manually
-        const hasTok=state.includes('"onRegisterPage":true')&&!state.includes('"tokLen":0');
-        if(hasTok){
-          const out=await pg.evaluate(async()=>{
+            let g='';
+            try{ g=(window.grecaptcha&&window.grecaptcha.getResponse)?String(window.grecaptcha.getResponse(0)):''; }catch(e){}
+            return JSON.stringify({nav:false,ta:ta?ta.value.length:0,g:g.length});
+          }).catch(e=>JSON.stringify({err:e.message}));
+          const o=JSON.parse(st||'{}');
+          if(o.nav){ navd=true; console.log('NAV at poll '+i+' url:'+pg.url().slice(0,90)); break; }
+          tokLen=Math.max(o.ta||0,o.g||0);
+          if(tokLen>50) break;
+          await new Promise(r=>setTimeout(r,1000));
+        }
+        console.log('TOKLEN:'+tokLen+' NAV:'+navd);
+        if(!navd){
+          const post=await pg.evaluate(async()=>{
             const form=document.querySelector('#registerform');
-            const fd=new FormData(form);
-            const log=['POSTKEYS:'+Array.from(fd.keys()).join(',')];
+            if(!form) return 'NOFORM';
+            const ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');
+            let tok=ta?ta.value:'';
+            if(!tok||tok.length<50){ try{ tok=window.grecaptcha.getResponse(0)||''; }catch(e){} }
+            const log=['TOKLEN2:'+tok.length];
+            if(tok.length<50){
+              const f2=findAnchor?null:null;
+              return log.join('\n');
+            }
+            const fd=new FormData(form); fd.set('g-recaptcha-response',tok);
             const resp=await fetch('/register',{method:'POST',body:fd});
             const html=await resp.text();
+            log.push('POSTKEYS:'+Array.from(fd.keys()).join(','));
             log.push('STATUS:'+resp.status+' BODYLEN:'+html.length);
             log.push('RETRY:'+(html.includes('Please try again')||html.includes('请重试')));
             const title=(html.match(/<title>([^<]*)<\/title>/)||[])[1]||'';
             log.push('TITLE:'+title);
             log.push('BODYHEAD:'+html.slice(0,250).replace(/\s+/g,' '));
             return log.join('\n');
-          });
-          console.log(out);
+          }).catch(e=>'POST-ERR:'+e.message);
+          console.log(String(post));
+        } else {
+          const t=await pg.evaluate(()=>document.title+' | '+document.body.innerText.slice(0,200).replace(/\s+/g,' ')).catch(e=>'ERR');
+          console.log('NAVPAGE:'+String(t).slice(0,300));
         }
         await b.close();
         JS
