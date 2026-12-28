@@ -35,27 +35,44 @@ jobs:
         console.log('V3LEN:'+v3len);
         const out=await pg.evaluate(async()=>{
           const log=[];
-          const el=document.querySelector('.g-recaptcha');
-          const sitekey=el?el.dataset.sitekey:null;
-          log.push('V2KEY:'+(sitekey?sitekey.slice(0,8):'none'));
-          const getTok=(opts)=>new Promise((r2,rj)=>{
-            const d=document.createElement('div');
-            d.style.cssText='position:fixed;bottom:10px;right:10px;z-index:99999;background:#fff';
-            document.body.appendChild(d);
-            try{
-              const wid=window.grecaptcha.render(d,opts);
-              window.grecaptcha.execute(wid);
-              setTimeout(()=>{d.remove();rj(new Error('exec timeout'));},25000);
-            }catch(e){ d.remove(); rj(e); }
-          });
-          let v2=null,mode='';
-          try{ v2=await getTok({sitekey:sitekey,size:'invisible',callback:t=>{}}); mode='INV'; }catch(e){ log.push('INV FAIL:'+e.message); }
-          if(!v2||v2.length<50){
-            try{ v2=await getTok({sitekey:sitekey,callback:t=>{}}); mode='NORM'; }catch(e){ log.push('NORM FAIL:'+e.message); }
-          }
-          log.push('V2:'+mode+':'+(v2?v2.length:0));
-          if(!v2||v2.length<50) return log.join('\n');
+          const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
           const form=document.querySelector('#registerform');
+          const grabFromForm=()=>{const ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');return ta?ta.value:'';};
+          // Strategy A: native widget 0 (auto-rendered on submit button)
+          let v2='';
+          try{
+            window.grecaptcha.execute(0);
+            for(let i=0;i<40&&!v2;i++){ v2=grabFromForm()||window.grecaptcha.getResponse(0)||''; if(!v2) await sleep(500); }
+          }catch(e){ log.push('A-ERR:'+e.message); }
+          log.push('A:'+(v2?v2.length:0));
+          // Strategy B: own invisible widget, poll getResponse
+          if(!v2||v2.length<50){
+            try{
+              const d=document.createElement('div');
+              d.style.cssText='position:fixed;bottom:10px;right:10px;z-index:99999;background:#fff';
+              document.body.appendChild(d);
+              const wid=window.grecaptcha.render(d,{sitekey:document.querySelector('.g-recaptcha').dataset.sitekey,size:'invisible'});
+              window.grecaptcha.execute(wid);
+              for(let i=0;i<40&&!v2;i++){ v2=window.grecaptcha.getResponse(wid)||''; if(!v2) await sleep(500); }
+              d.remove();
+            }catch(e){ log.push('B-ERR:'+e.message); }
+            log.push('B:'+(v2?v2.length:0));
+          }
+          // Strategy C: own widget with callback
+          if(!v2||v2.length<50){
+            try{
+              v2=await new Promise((r2,rj)=>{
+                const d=document.createElement('div');
+                d.style.cssText='position:fixed;bottom:10px;right:10px;z-index:99999;background:#fff';
+                document.body.appendChild(d);
+                const wid=window.grecaptcha.render(d,{sitekey:document.querySelector('.g-recaptcha').dataset.sitekey,size:'invisible',callback:t=>{clearTimeout(to);d.remove();r2(t);}});
+                window.grecaptcha.execute(wid);
+                const to=setTimeout(()=>{d.remove();rj(new Error('C timeout'));},25000);
+              });
+              log.push('C:'+(v2?v2.length:0));
+            }catch(e){ log.push('C-ERR:'+e.message); }
+          }
+          if(!v2||v2.length<50) return log.join('\n')+'\nNOV2';
           const i=document.createElement('input');i.type='hidden';i.name='g-recaptcha-response';i.value=v2;form.appendChild(i);
           const fd=new FormData(form);
           log.push('POSTKEYS:'+Array.from(fd.keys()).join(','));
@@ -65,6 +82,7 @@ jobs:
           log.push('RETRY:'+(html.includes('Please try again')||html.includes('请重试')));
           const title=(html.match(/<title>([^<]*)<\/title>/)||[])[1]||'';
           log.push('TITLE:'+title);
+          log.push('BODYHEAD:'+html.slice(0,200).replace(/\s+/g,' '));
           return log.join('\n');
         });
         console.log(out);
