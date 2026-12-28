@@ -156,7 +156,7 @@ jobs:
           ta.value=tok; form.submit();
         },useTok);
         try{ await pg.waitForNavigation({waitUntil:'networkidle2',timeout:30000}); }catch(e){ console.log('NAV-WAIT:'+e.message.slice(0,50)); }
-        const res=await pg.evaluate(()=>JSON.stringify({url:location.href.slice(0,90),len:document.body?document.body.innerText.trim().length:0,txt:document.body?document.body.innerText.slice(0,400).replace(/\s+/g,' ')}));
+        const res=await pg.evaluate(()=>JSON.stringify({url:location.href.slice(0,90),len:document.body?document.body.innerText.trim().length:0,txt:document.body?document.body.innerText.slice(0,400).replace(/\s+/g,' '):''}));
         const o=JSON.parse(res);
         console.log('SUBMIT url:'+o.url+' bodylen:'+o.len);
         console.log('BODYTXT:'+o.txt);
