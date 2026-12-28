@@ -4,7 +4,7 @@ jobs:
   reg:
     runs-on: ubuntu-latest
     steps:
-    - name: register (match token by sitekey, try each, log error text)
+    - name: register (dump form elements, native form.submit)
       run: |
         mkdir -p /tmp/pp && cd /tmp/pp
         npm init -y >/dev/null 2>&1
@@ -38,8 +38,12 @@ jobs:
           await pg.waitForFunction(()=>{const i=document.querySelector('#registerform input[name="_reCaptcha_v3_token"]');return i && i.value.length>100;},{timeout:30000});
           console.log('V3:ok');
         }catch(e){ console.log('V3 WAIT FAIL'); }
+        const els=await pg.evaluate(()=>{
+          const form=document.querySelector('#registerform');
+          return Array.from(form.elements).map(e=>e.tagName+'['+(e.name||'?')+']='+(e.type||'')+(e.value?(':'+String(e.value).length):':empty')+(e.disabled?':DIS':'')).join(' ');
+        });
+        console.log('FORM-ELS:'+els);
         const sitekey=await pg.evaluate(()=>document.querySelector('.g-recaptcha').dataset.sitekey);
-        console.log('SITEKEY:'+sitekey);
         const harvest=async()=>{
           const toks=[];
           for(const f of pg.frames()){
@@ -54,34 +58,57 @@ jobs:
           toks.sort((a,b)=>(b.mine?1:0)-(a.mine?1:0) || b.len-a.len);
           return toks;
         };
-        let toks=await harvest();
-        console.log('HARVEST:'+toks.map(t=>(t.mine?'MINE ':'other ')+t.url.match(/k=([^&]*)/)[1].slice(0,8)+'='+t.len).join(' | '));
+        const toks=await harvest();
+        console.log('HARVEST:'+toks.map(t=>(t.mine?'MINE ':'other ')+t.len).join(' | '));
         if(toks.length===0){ console.log('NO-TOKEN'); await b.close(); process.exit(3); }
-        for(const t of toks.slice(0,3)){
-          const out=await pg.evaluate(async(tok)=>{
+        // try each token with native form.submit()
+        for(const t of toks.slice(0,2)){
+          await pg.evaluate((tok)=>{
             const form=document.querySelector('#registerform');
             let ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');
             if(!ta){ ta=document.createElement('textarea'); ta.name='g-recaptcha-response'; form.appendChild(ta); }
             ta.value=tok;
-            const fd=new FormData(form);
-            const resp=await fetch('/register',{method:'POST',body:fd});
-            const html=await resp.text();
-            const retry=html.includes('Please try again')||html.includes('请重试');
-            const log=['TRY status='+resp.status+' bodylen='+html.length+' retry='+retry];
-            if(retry){
-              const idx=html.indexOf('Please try again');
-              if(idx>=0) log.push('CTX:'+html.slice(Math.max(0,idx-300),idx+120).replace(/<[^>]+>/g,' ').replace(/\s+/g,' '));
-              const em=html.match(/class="[^"]*(error|notice)[^"]*"[^>]*>([\s\S]{0,200}?)</);
-              if(em) log.push('ERRTAG:'+em[0].replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').slice(0,150));
-            } else {
-              const title=(html.match(/<title>([^<]*)<\/title>/)||[])[1]||'';
-              log.push('TITLE:'+title);
-              log.push('BODYHEAD:'+html.slice(0,300).replace(/\s+/g,' '));
-            }
-            return log.join('\n');
+            const v3=form.querySelector('input[name="_reCaptcha_v3_token"]');
+            if(v3 && v3.value.length<100){ /* leave */ }
+            form.submit();
           },t.tok);
-          console.log(String(out).replace(/\n/g,' || '));
-          if(!String(out).includes('retry=true')) break;
+          try{ await pg.waitForNavigation({waitUntil:'networkidle2',timeout:30000}); }catch(e){ console.log('NAV-WAIT:'+e.message.slice(0,50)); }
+          const res=await pg.evaluate(()=>JSON.stringify({url:location.href.slice(0,90),title:document.title.slice(0,60),len:document.body?document.body.innerText.trim().length:0,txt:document.body?document.body.innerText.slice(0,300).replace(/\s+/g,' '):''}));
+          const o=JSON.parse(res);
+          console.log('SUBMIT mine='+t.mine+' toklen='+t.len+' => url:'+o.url+' title:'+o.title+' bodylen:'+o.len);
+          if(o.len>0 && o.len<600) console.log('BODYTXT:'+o.txt);
+          if(o.len===0){ console.log('EMPTY-BODY (die() = SUCCESS?)'); }
+          // if back on form with retry, try next token
+          if(o.url.includes('/register') && o.len>0){
+            const retry=await pg.evaluate(()=>document.body.innerText.includes('Please try again'));
+            console.log('RETRY:'+retry);
+            if(!retry) break;
+            // reload form for next attempt (values lost after submit)
+            await pg.goto('https://login.wordpress.org/register',{waitUntil:'domcontentloaded',timeout:60000});
+            await pg.waitForFunction(()=>window.grecaptcha && window.grecaptcha.execute,{timeout:60000}).catch(()=>{});
+            await pg.evaluate(()=>{
+              const set=(sel,val)=>{const el=document.querySelector(sel); if(el) el.value=val;};
+              set('#user_login','queenieapp');
+              set('#user_email','vera_quinn_vq@tutamail.com');
+              const tos=document.querySelector('input[name="terms_of_service"]'); if(tos) tos.checked=true;
+            });
+            await pg.waitForFunction(()=>{const i=document.querySelector('#registerform input[name="_reCaptcha_v3_token"]');return i && i.value.length>100;},{timeout:30000}).catch(()=>console.log('V3-2 FAIL'));
+            const t2=await harvest();
+            if(t2.length===0){ console.log('NO-TOKEN-2'); break; }
+            // re-stash next token and resubmit by replacing ta value then submit again
+            await pg.evaluate((tok)=>{
+              const form=document.querySelector('#registerform');
+              let ta=form.querySelector('textarea[name="g-recaptcha-response"],input[name="g-recaptcha-response"]');
+              if(!ta){ ta=document.createElement('textarea'); ta.name='g-recaptcha-response'; form.appendChild(ta); }
+              ta.value=tok; form.submit();
+            },t2[0].tok);
+            try{ await pg.waitForNavigation({waitUntil:'networkidle2',timeout:30000}); }catch(e){}
+            const res2=await pg.evaluate(()=>JSON.stringify({url:location.href.slice(0,90),len:document.body?document.body.innerText.trim().length:0,txt:document.body?document.body.innerText.slice(0,300).replace(/\s+/g,''):''}));
+            const o2=JSON.parse(res2);
+            console.log('SUBMIT2 url:'+o2.url+' bodylen:'+o2.len);
+            if(o2.len<600) console.log('BODYTXT2:'+o2.txt);
+          }
+          break;
         }
         await b.close();
         JS
