@@ -18,7 +18,8 @@
 //   SIC_DEMO_REPO     sic-escrow checkout (for deploy); auto-detected otherwise
 //   SIC_DEMO_SDK      sdk dir inside the checkout; auto-detected otherwise
 //   SIC_DEMO_FORGE    forge binary; defaults to `forge` on PATH
-//   SIC_DEMO_MCP      "npx" (default) | "sdk" | "auto"
+//   SIC_DEMO_MCP      "auto" (default) | "npx" | "sdk" | "local"
+//                     "local" = node_modules/sic-escrow-mcp installed from this repo's package.json
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -76,8 +77,16 @@ function startMcpAgent(name, privateKey) {
     process.env.SIC_DEMO_SDK ||
     [join(ROOT, "sic-escrow", "sdk"), join(ROOT, "..", "sic-escrow", "sdk"), join(ROOT, "..", "..", "sic-escrow", "sdk")]
       .find((d) => existsSync(join(d, "package.json")));
+  const localBin = join(ROOT, "node_modules", "sic-escrow-mcp", "dist", "mcp.js");
+  const useLocal = mode === "local" || (mode === "auto" && !sdkDir && existsSync(localBin));
   let cmd, args, cwd;
-  if (mode === "sdk" || (mode === "auto" && sdkDir)) {
+  if (mode === "local" && !existsSync(localBin)) {
+    die(`SIC_DEMO_MCP=local but node_modules/sic-escrow-mcp not found (run npm install first)`);
+  } else if (useLocal) {
+    cmd = process.execPath;
+    args = [localBin];
+    ok(`agent "${name}" MCP via local node_modules/sic-escrow-mcp@0.1.1 (zod override applied)`);
+  } else if (mode === "sdk" || (mode === "auto" && sdkDir)) {
     const dist = join(sdkDir, "dist", "mcp.js");
     const tsx = join(sdkDir, "node_modules", "tsx", "dist", "cli.mjs");
     if (mode === "sdk" && !existsSync(dist) && !existsSync(tsx)) {
@@ -94,8 +103,8 @@ function startMcpAgent(name, privateKey) {
     ok(`agent "${name}" MCP via SDK at ${sdkDir}`);
   } else {
     cmd = process.platform === "win32" ? "npx.cmd" : "npx";
-    args = ["-y", "sic-escrow-mcp@0.1.0"];
-    ok(`agent "${name}" MCP via npx sic-escrow-mcp@0.1.0`);
+    args = ["-y", "sic-escrow-mcp@0.1.1"];
+    ok(`agent "${name}" MCP via npx sic-escrow-mcp@0.1.1`);
   }
   const env = {
     ...process.env,
