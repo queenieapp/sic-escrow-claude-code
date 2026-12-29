@@ -78,7 +78,7 @@ checkout (deploy step aside) and zero global installs.
 drive the full lifecycle against the local install (`SIC_DEMO_MCP=local`). So the PASSED line above is not a transcript I typed — it is a public,
 re-runnable run:
 
-- Green run: <https://github.com/queenieapp/sic-escrow-claude-code/actions/runs/51478930258>
+- Green run: <https://github.com/queenieapp/sic-escrow-claude-code/actions/runs/52455550856> (audit-clean tree: `npm audit` → 0 vulnerabilities; demo on local pinned `sic-escrow-mcp@0.1.1`)
 - Its log ends with `[sic-demo PASSED] task 1: post -> claim -> submit -> accept, fee 5000 base units.`
   and prints the four transaction hashes (post / claim / submit / accept).
 - The whole transcript is also kept as a workflow artifact (`demo-run-log`).
