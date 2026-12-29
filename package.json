@@ -1,0 +1,16 @@
+{
+  "name": "sic-escrow-claude-code",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Two-agent Claude Code integration of sic-escrow-mcp (base USDC escrow demo)",
+  "scripts": {
+    "demo": "node scripts/demo.mjs"
+  },
+  "dependencies": {
+    "sic-escrow-mcp": "0.1.1"
+  },
+  "overrides": {
+    "zod": "^4.6.7"
+  }
+}
