@@ -26,6 +26,14 @@ jobs:
         with:
           node-version: "20"
 
+      # Pin sic-escrow-mcp@0.1.1 + root zod override (package.json) so the
+      # dependency tree is audit-clean; demo then runs the local bin (no npx).
+      - name: Install pinned deps
+        run: |
+          npm install --no-audit --no-fund
+          echo "--- npm audit ---"
+          npm audit || true
+
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
         with:
@@ -67,7 +75,7 @@ jobs:
           set -o pipefail
           OUT="demo/ci-run-$(date -u +%Y-%m-%d).txt"
           SIC_DEMO_REPO="$GITHUB_WORKSPACE/../sic-escrow" \
-          SIC_DEMO_MCP=npx \
+          SIC_DEMO_MCP=local \
             node scripts/demo.mjs 2>&1 | tee "$OUT"
           echo "--- tail ---"
           tail -25 "$OUT"
