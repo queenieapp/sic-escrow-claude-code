@@ -34,14 +34,19 @@ anvil --host 127.0.0.1 --port 18545 --chain-id 31337     # terminal 1
 Then, from this repo:
 
 ```sh
+npm install            # pins sic-escrow-mcp@0.1.1 + zod override (audit-clean tree)
 node scripts/demo.mjs
 ```
 
 The demo detects whether `SICEscrow` is deployed on the chain; if not, it runs the protocol repo's
 `DeployLocal` script (mock USDC + escrow, poster funded with 10,000 test USDC), then drives **two
 independent MCP client sessions with different signer keys** through the whole lifecycle and prints
-every step. If no SDK checkout is found it falls back to `npx -y sic-escrow-mcp@0.1.0`, so the demo
-also works with zero local protocol checkout (deploy step aside).
+every step. The MCP server it spawns is resolved in this order: an SDK checkout (if present) → the
+**local `node_modules/sic-escrow-mcp@0.1.1`** installed by `npm install` → `npx -y sic-escrow-mcp@0.1.1`.
+The root [`package.json`](package.json) pins `sic-escrow-mcp@0.1.1` with a `zod` override, so the
+demo tree passes `npm audit` with **0 vulnerabilities** (the upstream transitive `zod` advisory is
+resolved without waiting for an upstream fix). So the demo also works with zero local protocol
+checkout (deploy step aside) and zero global installs.
 
 ### Sample output (abridged — full transcript: [`demo/sample-run.txt`](demo/sample-run.txt))
 
@@ -67,9 +72,10 @@ also works with zero local protocol checkout (deploy step aside).
 [![demo-ci](https://github.com/queenieapp/sic-escrow-claude-code/actions/workflows/demo-ci.yml/badge.svg)](https://github.com/queenieapp/sic-escrow-claude-code/actions/workflows/demo-ci.yml)
 
 [`.github/workflows/demo-ci.yml`](.github/workflows/demo-ci.yml) runs the *same* documented command,
-`node scripts/demo.mjs`, on a fresh GitHub runner: install Foundry, clone the protocol repo with its
+`node scripts/demo.mjs`, on a fresh GitHub runner: `npm install` (pinned 0.1.1 + zod override, then
+`npm audit` is printed to the log), install Foundry, clone the protocol repo with its
 `foundry.lock`-pinned libs (`forge-std v1.11.0`, `openzeppelin-contracts v5.3.0`), boot Anvil, then
-drive the full lifecycle. So the PASSED line above is not a transcript I typed — it is a public,
+drive the full lifecycle against the local install (`SIC_DEMO_MCP=local`). So the PASSED line above is not a transcript I typed — it is a public,
 re-runnable run:
 
 - Green run: <https://github.com/queenieapp/sic-escrow-claude-code/actions/runs/51478930258>
@@ -79,7 +85,7 @@ re-runnable run:
 
 ## Use it inside Claude Code (interactive)
 
-1. `npm`-install nothing — Claude Code runs the server itself via `npx -y sic-escrow-mcp@0.1.0`
+1. `npm`-install nothing — Claude Code runs the server itself via `npx -y sic-escrow-mcp@0.1.1`
    (configured in [`.mcp.json`](.mcp.json)).
 2. Open Claude Code in this directory and approve the project MCP servers when prompted.
 3. Two servers are registered:
@@ -130,7 +136,8 @@ Your signer needs a little ETH on Base for gas and USDC to post tasks. The on-ch
 
 ```
 .mcp.json                  # two-agent MCP config (poster + worker), dry-run default
-.github/workflows/demo-ci.yml # CI: Anvil + DeployLocal + full lifecycle, artifact = run log
+package.json                # pins sic-escrow-mcp@0.1.1 + zod override (npm audit: 0 vulnerabilities)
+.github/workflows/demo-ci.yml # CI: npm install + audit, Anvil + DeployLocal + full lifecycle, artifact = run log
 .claude/commands/          # /sic-board /sic-quote /sic-post /sic-claim /sic-submit /sic-accept
 scripts/demo.mjs           # the one documented demo command (node scripts/demo.mjs)
 demo/mcp-stdio-test.mjs    # raw stdio probe for debugging the MCP server
